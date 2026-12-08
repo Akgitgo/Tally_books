@@ -69,7 +69,7 @@ function noticeContent(
             <Link className={actionLink} href={base}>
               All vouchers
             </Link>
-            {can.reverse && !voucher.reverses && !voucher.reversedBy ? (
+            {can.reverse && !voucher.reverses && !voucher.reversedBy && !voucher.isYearEndClosing ? (
               <Link className={actionLink} href="#corrections">
                 <Icon name="undo" className="size-3.5" />
                 Reverse
@@ -97,7 +97,7 @@ function noticeContent(
           </>
         ),
         actions:
-          can.create && voucher.reversedBy && !voucher.replacedBy ? (
+          can.create && voucher.reversedBy && !voucher.replacedBy && !voucher.isYearEndClosing ? (
             <Link className={actionLink} href="#corrections">
               Replace it
             </Link>

@@ -53,6 +53,7 @@
     "class-variance-authority": "0.7.1",
     "cn": "0.5.2",
     "next": "16.4.6",
+    "nodemailer": "10.6.2",
     "pg": "8.23.1",
     "radix-ui": "1.8.1",
     "react": "19.3.1",

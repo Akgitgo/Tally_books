@@ -21,6 +21,37 @@ describe("kgTokenOf", () => {
     for (const v of [null, undefined, 5, {}, []]) expect(kgTokenOf(v)).toBeNull();
   });
 
+  it("knows the company-policy and year-end closing tokens (D-061) and finds them wrapped in a database error", () => {
+    const tokens = [
+      "kg_invalid_policy",
+      "kg_invalid_retention",
+      "kg_policy_locked",
+      "kg_closing_required",
+      "kg_closing_not_enabled",
+      "kg_closing_voucher_protected",
+      "kg_invalid_reserves_ledger",
+      "kg_nothing_to_close",
+      "kg_drafts_in_year",
+      "kg_next_year_missing",
+      "kg_too_many_closing_lines",
+    ] as const;
+    for (const token of tokens) {
+      expect(KG_MESSAGES[token].length, token).toBeGreaterThan(20);
+      expect(kgTokenOf(new Error(`Raw query failed. Code: \`P0001\`. Message: \`ERROR: ${token}\``)), token).toBe(
+        token,
+      );
+    }
+  });
+
+  it("knows the audit-report-date token (D-063) and finds it wrapped in a database error", () => {
+    expect(KG_MESSAGES.kg_fy_not_locked.length).toBeGreaterThan(20);
+    expect(kgTokenOf(new Error("Raw query failed. Code: `23514`. Message: `ERROR: kg_fy_not_locked`"))).toBe(
+      "kg_fy_not_locked",
+    );
+    // the existing date token is reused for an out-of-range audit report date: it needs no new message
+    expect(KG_MESSAGES.kg_invalid_date).toMatch(/2000 and 2100/);
+  });
+
   it("survives cyclic errors", () => {
     const a: { message: string; cause?: unknown } = { message: "a" };
     a.cause = a;

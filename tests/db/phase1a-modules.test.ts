@@ -9,7 +9,7 @@ import { issueVerifiedUser as issueRaw, type VerifiedUser } from "../../src/lib/
 import { disconnectPrismaForTests } from "../../src/lib/db/client.server";
 import { resetServerEnvForTests } from "../../src/lib/env.server";
 import { PERMISSIONS } from "../../src/lib/permissions";
-import { getAuditEvents, recordUserEvent } from "../../src/modules/audit";
+import { changedKeys, getAuditPage, parseAuditQuery, recordUserEvent } from "../../src/modules/audit";
 import { createCompany, getCompanyOverview, updateCompanyProfile } from "../../src/modules/companies";
 import { createFinancialYear, getFinancialYearsView, setFinancialYearStatus } from "../../src/modules/financial-years";
 import {
@@ -28,6 +28,20 @@ import {
 } from "../../src/modules/members";
 import { localUrl } from "../../scripts/db/lib.mjs";
 import { withClient, uuid, mintToken } from "./support/db";
+
+/**
+ * The history as the old viewer stub returned it (D-041): the audit viewer of D-063 now serves it as pages of described
+ * rows, so this keeps the original assertions (column NAMES that changed, no e-mail, same access rule) on the new layer.
+ */
+const getAuditEvents = async (user: VerifiedUser, company: string, entity?: string) => {
+  const result = await getAuditPage(user, company, parseAuditQuery(entity ? { entity } : {}));
+  return result
+    ? result.rows.map((r) => ({
+        ...r,
+        changed: r.action === "update" ? changedKeys(r.before, r.after) : [],
+      }))
+    : null;
+};
 
 /** A VerifiedUser carrying a real-shaped access token: the database verifies it itself (D-047). */
 const issue = (f: { id: string; email: string | null; emailConfirmed: boolean }) =>

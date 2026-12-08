@@ -229,6 +229,25 @@ const WRITES: {
     call: async (x) => ["SELECT app.set_round_off_ledger($1)", [x.ledger]],
   },
   {
+    // D-063: records the audit-report date of a LOCKED year (the fixture's lockedFy); needs fy.manage.
+    fn: "set_audit_report_date",
+    permission: "fy.manage",
+    call: async (x) => ["SELECT app.set_audit_report_date($1,$2,'2028-06-30')", [x.co, x.lockedFy]],
+  },
+  {
+    fn: "set_company_policy",
+    permission: "company.update",
+    call: async (x) => ["SELECT app.set_company_policy($1,'tax_rounding','per_tax_line')", [x.co]],
+  },
+  {
+    // Needs fy.manage AND vouchers.post (every system role holding the first also holds the second). The fixture company
+    // keeps the default treatment, so a holder passes both permission checks and meets the treatment rule.
+    fn: "close_year_to_reserves",
+    permission: "fy.manage",
+    call: async (x) => ["SELECT app.close_year_to_reserves($1,$2,$3,NULL)", [x.co, x.fy, x.ledger]],
+    allowed: "kg_closing_not_enabled",
+  },
+  {
     // The company already has groups in this fixture: a holder passes the permission check and meets the emptiness rule.
     fn: "apply_starter_chart",
     permission: "accounts.manage",
@@ -324,6 +343,7 @@ async function build(s: Scenario, roleName: SystemRoleName): Promise<Subject & {
     [draftInvoice, co, ledger2],
   );
   await s.c.query("INSERT INTO app.invoice_settings (company_id, round_off_ledger_id) VALUES ($1,$2)", [co, ledger2]);
+  await s.c.query("INSERT INTO app.company_policies (company_id) VALUES ($1)", [co]);
   await s.c.query(
     "INSERT INTO app.voucher_sequences (company_id, fy_id, voucher_type, last_number) VALUES ($1,$2,'journal',1)",
     [co, fy],
@@ -399,6 +419,11 @@ describe("every system role x every protected read: visible exactly when the rol
       what: "invoice settings",
       permission: "vouchers.view",
       sql: "SELECT count(*)::int AS n FROM app.invoice_settings",
+    },
+    {
+      what: "company policies",
+      permission: "company.view",
+      sql: "SELECT count(*)::int AS n FROM app.company_policies",
     },
     {
       what: "other members' rows",

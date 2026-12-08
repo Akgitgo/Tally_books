@@ -102,6 +102,8 @@ export interface VoucherSummary {
   reversedBy: VoucherRef | null;
   reverses: VoucherRef | null;
   replaces: VoucherRef | null;
+  /** The year-end closing journal of a company on `close_to_reserves`, or the reversal of one (D-061). */
+  isYearEndClosing: boolean;
 }
 
 export interface VoucherListFilters {
@@ -194,11 +196,12 @@ export async function getVoucherList(
         reverses_number: string | null;
         replaces_id: string | null;
         replaces_number: string | null;
+        is_year_end_closing: boolean;
       }[]
     >`
       WITH picked AS (
         SELECT v.id, v.voucher_type, v.status, v.number, v.voucher_date, v.created_at, v.narration,
-               v.replaces_voucher_id,
+               v.replaces_voucher_id, v.is_year_end_closing,
                coalesce((SELECT sum(l.debit) FROM app.voucher_lines l WHERE l.company_id = v.company_id AND l.voucher_id = v.id), 0.00) AS total,
                nullif(substring(v.number from '[0-9]+$'), '')::numeric AS number_seq
           FROM app.vouchers v
@@ -225,7 +228,8 @@ export async function getVoucherList(
              o.total::numeric(18,2)::text AS total,
              rev.reversal_id::text AS reversed_by_id, rvv.number AS reversed_by_number,
              rr.original_id::text AS reverses_id, ro.number AS reverses_number,
-             o.replaces_voucher_id::text AS replaces_id, rp.number AS replaces_number
+             o.replaces_voucher_id::text AS replaces_id, rp.number AS replaces_number,
+             o.is_year_end_closing
         FROM (SELECT r.* FROM ranked r WHERE r.ord > ${offset}::int AND r.ord <= ${offset + limit}::int) o
         LEFT JOIN app.voucher_reversals rev ON rev.original_id = o.id
         LEFT JOIN app.vouchers rvv ON rvv.id = rev.reversal_id
@@ -248,6 +252,7 @@ export async function getVoucherList(
               reversedBy: ref(r.reversed_by_id, r.reversed_by_number),
               reverses: ref(r.reverses_id, r.reverses_number),
               replaces: ref(r.replaces_id, r.replaces_number),
+              isYearEndClosing: r.is_year_end_closing,
             },
           ]
         : [],
@@ -303,6 +308,9 @@ export interface VoucherDetail {
   replaces: VoucherRef | null;
   /** The live (draft or posted) replacement of this voucher, if one was created. */
   replacedBy: (VoucherRef & { status: VoucherStatus }) | null;
+  /** The year-end closing journal of a company on `close_to_reserves`, or the reversal of one (D-061). It can only be
+   *  undone by re-opening the financial year: it is never reversed or replaced on its own. */
+  isYearEndClosing: boolean;
 }
 
 export interface VoucherView {
@@ -338,6 +346,7 @@ export async function getVoucher(
         replaced_by_id: string | null;
         replaced_by_number: string | null;
         replaced_by_status: string | null;
+        is_year_end_closing: boolean;
       }[]
     >`
       SELECT v.id::text AS id, v.voucher_type AS type, v.status, v.number, v.voucher_date::text AS date, v.narration,
@@ -345,7 +354,8 @@ export async function getVoucher(
              rr.original_id::text AS reverses_id, ro.number AS reverses_number, rr.reason AS reverses_reason,
              rev.reversal_id::text AS reversed_by_id, rvv.number AS reversed_by_number, rev.reason AS reversed_by_reason,
              v.replaces_voucher_id::text AS replaces_id, rp.number AS replaces_number,
-             repl.id::text AS replaced_by_id, repl.number AS replaced_by_number, repl.status AS replaced_by_status
+             repl.id::text AS replaced_by_id, repl.number AS replaced_by_number, repl.status AS replaced_by_status,
+             v.is_year_end_closing
         FROM app.vouchers v
         LEFT JOIN app.voucher_reversals rr ON rr.reversal_id = v.id
         LEFT JOIN app.vouchers ro ON ro.id = rr.original_id
@@ -406,6 +416,7 @@ export async function getVoucher(
           replacedBy && isVoucherStatus(row.replaced_by_status)
             ? { ...replacedBy, status: row.replaced_by_status }
             : null,
+        isYearEndClosing: row.is_year_end_closing,
       },
       permissions: [...permissions].sort(),
     };

@@ -22,6 +22,7 @@ const TABLES = [
   "audit_log",
   "auth_settings",
   "companies",
+  "company_policies",
   "financial_years",
   "invitations",
   "invoice_lines",
@@ -45,6 +46,7 @@ const DEFINER_FUNCTIONS = [
   "apply_starter_chart",
   "audit_capture",
   "change_member_role",
+  "close_year_to_reserves",
   "configure_identity",
   "create_account_group",
   "create_company",
@@ -62,10 +64,13 @@ const DEFINER_FUNCTIONS = [
   "post_voucher_core",
   "record_audit_event",
   "reverse_voucher",
+  "reverse_voucher_core",
   "revoke_invitation",
   "save_invoice_draft",
   "save_voucher_draft",
   "set_account_group_active",
+  "set_audit_report_date",
+  "set_company_policy",
   "set_financial_year_status",
   "set_ledger_active",
   "set_ledger_party_kind",
@@ -85,6 +90,7 @@ const INTERNAL_DEFINER_FUNCTIONS = [
   "configure_identity",
   "mfa_satisfied",
   "post_voucher_core",
+  "reverse_voucher_core",
   "verified_claims",
   "vouchers_assert_balanced",
 ];
@@ -227,6 +233,7 @@ describe("least-privilege matrix for app_runtime (SD-05)", () => {
       audit_log: ["SELECT"],
       auth_settings: [], // no grant at all: the key material is invisible to the application role
       companies: ["SELECT"],
+      company_policies: ["SELECT"],
       financial_years: ["SELECT"],
       invitations: [], // column-level SELECT only (token_hash excluded), pinned below
       invoice_lines: ["SELECT"],
@@ -344,6 +351,7 @@ describe("nothing is exposed to Supabase API roles or PUBLIC (D-004, SD-06)", ()
       audit_log: ["INSERT"],
       auth_settings: ["SELECT"],
       companies: ["INSERT", "SELECT"],
+      company_policies: ["INSERT", "SELECT"],
       financial_years: ["INSERT", "SELECT"],
       invitations: ["INSERT", "SELECT"],
       // DELETE on invoice_lines exists only to replace the lines of a DRAFT; the trigger refuses it for any posted invoice.
@@ -440,7 +448,13 @@ describe("SECURITY DEFINER review gate (SD-04)", () => {
       // verified_claims are internal (nobody but their owner); everything else is for the application role.
       const expected = ["audit_capture", "configure_identity"].includes(f.name)
         ? "{app_definer=X/app_definer,app_owner=X/app_definer}"
-        : ["mfa_satisfied", "verified_claims", "post_voucher_core", "vouchers_assert_balanced"].includes(f.name)
+        : [
+              "mfa_satisfied",
+              "verified_claims",
+              "post_voucher_core",
+              "reverse_voucher_core",
+              "vouchers_assert_balanced",
+            ].includes(f.name)
           ? "{app_definer=X/app_definer}"
           : "{app_definer=X/app_definer,app_runtime=X/app_definer}";
       expect(f.acl, f.name).toBe(expected);
@@ -487,6 +501,7 @@ describe("SECURITY DEFINER review gate (SD-04)", () => {
               has_table_privilege('app_definer','app.invoices','DELETE,TRUNCATE') AS invoices_destroy,
               has_table_privilege('app_definer','app.invoice_lines','TRUNCATE') AS invoice_lines_truncate,
               has_table_privilege('app_definer','app.invoice_settings','DELETE,TRUNCATE') AS invoice_settings_destroy,
+              has_table_privilege('app_definer','app.company_policies','DELETE,TRUNCATE') AS company_policies_destroy,
               has_table_privilege('app_definer','app.users','INSERT,UPDATE,DELETE,TRUNCATE') AS users_write,
               has_schema_privilege('app_definer','app','CREATE') AS can_create,
               has_schema_privilege('app_definer','auth','USAGE') AS auth`,
@@ -505,6 +520,7 @@ describe("SECURITY DEFINER review gate (SD-04)", () => {
       invoices_destroy: false,
       invoice_lines_truncate: false,
       invoice_settings_destroy: false,
+      company_policies_destroy: false,
       users_write: false,
       can_create: false,
       auth: false,
@@ -526,6 +542,15 @@ describe("SECURITY DEFINER review gate (SD-04)", () => {
       { t: "auth_settings", c: "updated_at" },
       { t: "companies", c: "legal_name" },
       { t: "companies", c: "name" },
+      { t: "company_policies", c: "gst_scope" },
+      { t: "company_policies", c: "negative_stock" },
+      { t: "company_policies", c: "retention_years" },
+      { t: "company_policies", c: "stock_valuation" },
+      { t: "company_policies", c: "tax_rounding" },
+      { t: "company_policies", c: "updated_at" },
+      { t: "company_policies", c: "updated_by" },
+      { t: "company_policies", c: "year_end_treatment" },
+      { t: "financial_years", c: "audit_report_issued_on" }, // D-063: the one column the audit-report date function may set
       { t: "financial_years", c: "status" },
       { t: "financial_years", c: "status_changed_at" },
       { t: "financial_years", c: "status_changed_by" },

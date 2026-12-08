@@ -1,7 +1,7 @@
 import "server-only";
 import type { Prisma } from "@/generated/prisma/client";
-import { TenantAccessError } from "@/lib/auth/errors";
-import { accessTokenOf, assertVerifiedUser, type VerifiedUser } from "@/lib/auth/verified-user.server";
+import { PasswordChangeRequiredError, TenantAccessError } from "@/lib/auth/errors";
+import { accessTokenOf, assertVerifiedUser, displayNameOf, type VerifiedUser } from "@/lib/auth/verified-user.server";
 import { getPrisma } from "./client.server";
 
 /**
@@ -14,6 +14,9 @@ import { getPrisma } from "./client.server";
  *
  * Properties (each covered by tests):
  *  - the identity must be a `VerifiedUser` (issued only after `getUser()` succeeded); a plain id is rejected;
+ *  - a user whose account is flagged "must change password" (D-062: an administrator-issued temporary password) is
+ *    REFUSED before any transaction opens (`PasswordChangeRequiredError`): such a user reaches no data until they choose
+ *    their own password, whatever page or Server Action they call (fail closed at the boundary, not page by page);
  *  - the company id is a selection HINT, never proof (D-006): non-member, invited, suspended, unknown and
  *    malformed ids all raise the same generic `TenantAccessError`, before `fn` runs (SD-12);
  *  - context is set with `set_config(..., true)` = TRANSACTION-LOCAL, so it cannot leak to the next request on a
@@ -35,8 +38,14 @@ async function setUserContext(tx: Tx, user: VerifiedUser): Promise<void> {
   await tx.$queryRaw`SELECT set_config('app.user_id', ${user.id}, true), set_config('app.jwt', ${token}, true)`;
 }
 
+/** Both entry points (and `provisionUser`, which goes through `withUser`) refuse a flagged user first (D-062). */
+function assertSettledUser(user: VerifiedUser): void {
+  if (user.mustChangePassword) throw new PasswordChangeRequiredError();
+}
+
 export async function withUser<T>(user: VerifiedUser, fn: (tx: Tx, user: VerifiedUser) => Promise<T>): Promise<T> {
   assertVerifiedUser(user);
+  assertSettledUser(user);
   return getPrisma().$transaction(async (tx) => {
     await setUserContext(tx, user);
     return fn(tx, user);
@@ -49,6 +58,7 @@ export async function withTenant<T>(
   fn: (tx: Tx, ctx: { user: VerifiedUser; companyId: string }) => Promise<T>,
 ): Promise<T> {
   assertVerifiedUser(user);
+  assertSettledUser(user);
   if (typeof companyIdHint !== "string" || !UUID.test(companyIdHint)) throw new TenantAccessError();
   const companyId = companyIdHint.toLowerCase();
   return getPrisma().$transaction(async (tx) => {
@@ -70,10 +80,14 @@ export async function provisionUser(user: VerifiedUser): Promise<void> {
   assertVerifiedUser(user);
   if (!user.emailConfirmed || !user.email) throw new TenantAccessError();
   const email = user.email;
+  // The display name recorded in the audit trail (D-063). A row that already has a name keeps it (history is never
+  // rewritten by a later change of the Auth metadata); a row without one takes the name once it is known.
+  const fullName = displayNameOf(user);
   await withUser(user, async (tx) => {
     await tx.$queryRaw`
-      INSERT INTO app.users (id, email) VALUES (${user.id}::uuid, ${email})
-      ON CONFLICT (id) DO NOTHING
+      INSERT INTO app.users (id, email, full_name) VALUES (${user.id}::uuid, ${email}, ${fullName}::text)
+      ON CONFLICT (id) DO UPDATE SET full_name = EXCLUDED.full_name
+        WHERE app.users.full_name IS NULL AND EXCLUDED.full_name IS NOT NULL
       RETURNING id`;
   });
 }

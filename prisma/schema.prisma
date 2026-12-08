@@ -47,6 +47,7 @@ model Company {
   vouchers             Voucher[]
   voucherNumberFormats VoucherNumberFormat[]
   invitations          Invitation[]
+  policies             CompanyPolicy?
 
   @@map("companies")
   @@schema("app")
@@ -106,6 +107,8 @@ model AuditLog {
   before      Json?
   after       Json?
   details     Json?
+  /// The actor's display name at the moment of the event, a snapshot (D-063). NULL for the system, an unnamed user and older rows.
+  actorName   String?  @map("actor_name")
 
   @@index([companyId, id(sort: Desc)])
   @@index([companyId, entityType, entityId, id(sort: Desc)], map: "audit_log_company_entity_idx")
@@ -115,21 +118,23 @@ model AuditLog {
 
 /// States open | locked only (Q-005 owns `closed`). Overlap is excluded by a GiST constraint (INV-08, D-042).
 model FinancialYear {
-  id               String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  companyId        String            @map("company_id") @db.Uuid
-  label            String
-  startDate        DateTime          @map("start_date") @db.Date
-  endDate          DateTime          @map("end_date") @db.Date
+  id                  String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId           String            @map("company_id") @db.Uuid
+  label               String
+  startDate           DateTime          @map("start_date") @db.Date
+  endDate             DateTime          @map("end_date") @db.Date
   /// open | locked (CHECK financial_years_status_valid)
-  status           String            @default("open")
-  statusReason     String?           @map("status_reason")
-  statusChangedAt  DateTime?         @map("status_changed_at") @db.Timestamptz(6)
-  statusChangedBy  String?           @map("status_changed_by") @db.Uuid
-  createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
-  createdBy        String?           @map("created_by") @db.Uuid
-  company          Company           @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  vouchers         Voucher[]
-  voucherSequences VoucherSequence[]
+  status              String            @default("open")
+  statusReason        String?           @map("status_reason")
+  statusChangedAt     DateTime?         @map("status_changed_at") @db.Timestamptz(6)
+  statusChangedBy     String?           @map("status_changed_by") @db.Uuid
+  /// The date the audit report of this (locked) year was issued: the start of the retention period (D-063). Set only by app.set_audit_report_date.
+  auditReportIssuedOn DateTime?         @map("audit_report_issued_on") @db.Date
+  createdAt           DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdBy           String?           @map("created_by") @db.Uuid
+  company             Company           @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  vouchers            Voucher[]
+  voucherSequences    VoucherSequence[]
 
   @@unique([companyId, id])
   @@unique([companyId, label])
@@ -209,6 +214,9 @@ model Voucher {
   postedBy            String?           @map("posted_by") @db.Uuid
   discardedAt         DateTime?         @map("discarded_at") @db.Timestamptz(6)
   discardedBy         String?           @map("discarded_by") @db.Uuid
+  /// True only for the year-end closing journal of a company on the `close_to_reserves` treatment and the reversal of one
+  /// (D-061). Set at creation by app.close_year_to_reserves / the re-open reversal only; immutable (guard trigger).
+  isYearEndClosing    Boolean           @default(false) @map("is_year_end_closing")
   company             Company           @relation(fields: [companyId], references: [id], onDelete: Restrict)
   financialYear       FinancialYear?    @relation(fields: [companyId, fyId], references: [companyId, id], onDelete: Restrict, map: "vouchers_fy_fkey")
   replaces            Voucher?          @relation("Replacement", fields: [companyId, replacesVoucherId], references: [companyId, id], onDelete: Restrict, map: "vouchers_replaces_fkey")
@@ -330,6 +338,31 @@ model InvoiceLine {
   @@id([voucherId, lineNo])
   @@index([companyId, ledgerId], map: "invoice_lines_company_ledger_idx")
   @@map("invoice_lines")
+  @@schema("app")
+}
+
+/// The company's accounting policies (Phase 6c, D-061): one row per company, written only by app.set_company_policy
+/// (permission company.update). Only year_end_treatment is active today; the next four are recorded and audited and
+/// nothing reads them yet; retention_years (7 or more, CA answer) is a recorded value and nothing is deleted automatically.
+model CompanyPolicy {
+  companyId        String   @id @map("company_id") @db.Uuid
+  /// balance_forward | close_to_reserves (CHECK company_policies_year_end_valid)
+  yearEndTreatment String   @default("balance_forward") @map("year_end_treatment")
+  /// invoice_total_only | per_tax_line
+  taxRounding      String   @default("invoice_total_only") @map("tax_rounding")
+  /// weighted_average | fifo
+  stockValuation   String   @default("weighted_average") @map("stock_valuation")
+  /// not_allowed | allowed
+  negativeStock    String   @default("not_allowed") @map("negative_stock")
+  /// tax_invoice_only | tax_invoice_plus_returns
+  gstScope         String   @default("tax_invoice_only") @map("gst_scope")
+  /// 7 to 100 (CHECK company_policies_retention_valid)
+  retentionYears   Int      @default(7) @map("retention_years")
+  updatedAt        DateTime @default(dbgenerated("clock_timestamp()")) @map("updated_at") @db.Timestamptz(6)
+  updatedBy        String?  @map("updated_by") @db.Uuid
+  company          Company  @relation(fields: [companyId], references: [id], onDelete: Restrict, map: "company_policies_company_fkey")
+
+  @@map("company_policies")
   @@schema("app")
 }
 

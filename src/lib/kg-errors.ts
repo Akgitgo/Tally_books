@@ -78,6 +78,24 @@ export const KG_MESSAGES = {
   kg_mfa_required:
     "Two-step verification is required for your role. Open Account > Two-step verification, then try again.",
   kg_invitation_invalid: "This invitation is not valid for this account, has expired, or has already been used.",
+  kg_fy_not_locked: "The audit report date can be recorded only for a locked financial year. Lock the year first.",
+  kg_invalid_policy: "That is not an allowed choice for this setting.",
+  kg_invalid_retention: "Keep records for a whole number of years, at least 7 and at most 100.",
+  kg_policy_locked:
+    "The year-end treatment cannot be changed once a financial year has been locked or a closing journal exists.",
+  kg_closing_required:
+    "This company closes its years with a closing journal. Use the Year-end page to close and lock this year.",
+  kg_closing_not_enabled:
+    "This company's year-end treatment is balance forward, so no closing journal is posted. Change the treatment in Settings first.",
+  kg_closing_voucher_protected:
+    "A year-end closing journal cannot be reversed or replaced on its own. Re-open the financial year instead.",
+  kg_invalid_reserves_ledger:
+    "Choose an active ledger of a liability or capital group to receive the profit or loss of the year.",
+  kg_nothing_to_close: "No income or expense ledger has a balance in this year, so there is nothing to close.",
+  kg_drafts_in_year: "Post or discard every draft voucher dated in this year before closing it.",
+  kg_next_year_missing: "Create the next financial year first: it must start the day after this one ends.",
+  kg_too_many_closing_lines:
+    "More than 199 income and expense ledgers have a balance in this year, which is more than one closing journal can hold. Contact support.",
 } as const;
 
 export type KgToken = keyof typeof KG_MESSAGES;

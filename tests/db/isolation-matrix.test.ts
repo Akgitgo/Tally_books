@@ -220,6 +220,14 @@ const TENANT_TABLES: Record<string, Entry> = {
       await s.c.query("INSERT INTO app.invoice_settings (company_id, round_off_ledger_id) VALUES ($1,$2)", [co, l]);
     },
   },
+  company_policies: {
+    col: "company_id",
+    userScopedRows: 0,
+    seed: async (s, co) => {
+      await s.admin();
+      await s.c.query("INSERT INTO app.company_policies (company_id) VALUES ($1)", [co]);
+    },
+  },
   invitations: {
     col: "company_id",
     userScopedRows: 0,

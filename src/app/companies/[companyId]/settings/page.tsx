@@ -7,7 +7,9 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Table, TableWrap, TBody, Td, Th, THead } from "@/components/ui/table";
 import { getVerifiedUser } from "@/lib/auth/session.next.server";
 import { getCompanyOverview } from "@/modules/companies";
+import { getCompanyPolicies } from "@/modules/policies";
 import { ProfileForm } from "../profile-form";
+import { PoliciesPanelBody } from "./policies-panel";
 
 export const metadata: Metadata = { title: "Settings" };
 
@@ -90,6 +92,8 @@ export default async function CompanySettingsPage({ params }: { params: Promise<
   const overview = await getCompanyOverview(user, companyId);
   if (!overview) notFound();
   const { profile, members, permissions } = overview;
+  // The company's accounting policies (D-061); `null` only if the company stopped being readable meanwhile.
+  const policies = await getCompanyPolicies(user, companyId);
 
   return (
     <div className="space-y-6">
@@ -114,6 +118,16 @@ export default async function CompanySettingsPage({ params }: { params: Promise<
           <div className="p-5">
             <ProfileForm companyId={profile.id} name={profile.name} legalName={profile.legalName ?? ""} />
           </div>
+        </Panel>
+      ) : null}
+
+      {policies ? (
+        <Panel
+          id="policies-heading"
+          title="Accounting policies"
+          description="Where the Chartered Accountant has not yet chosen between two workable answers, you pick one here. Each setting is saved on its own."
+        >
+          <PoliciesPanelBody companyId={profile.id} view={policies} />
         </Panel>
       ) : null}
 

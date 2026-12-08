@@ -38,6 +38,7 @@ describe("row-level security is enabled and forced on every application table", 
       "audit_log",
       "auth_settings",
       "companies",
+      "company_policies",
       "financial_years",
       "invitations",
       "invoice_lines",
@@ -76,7 +77,7 @@ describe("row-level security is enabled and forced on every application table", 
     const { rows } = await admin.query<{ tablename: string; policyname: string; roles: string[] }>(
       "SELECT tablename, policyname, roles::text[] AS roles FROM pg_policies WHERE schemaname = 'app' ORDER BY 1, 2",
     );
-    expect(rows.length).toBe(69);
+    expect(rows.length).toBe(73);
     for (const r of rows) {
       const expected = /_definer(_|$)/.test(r.policyname) ? ["app_definer"] : ["app_runtime"];
       expect(r.roles, `${r.tablename}.${r.policyname}`).toEqual(expected);
@@ -110,6 +111,10 @@ describe("row-level security is enabled and forced on every application table", 
       "companies.companies_definer_select:SELECT",
       "companies.companies_definer_update:UPDATE",
       "companies.companies_select_member:SELECT",
+      "company_policies.company_policies_definer_insert:INSERT",
+      "company_policies.company_policies_definer_select:SELECT",
+      "company_policies.company_policies_definer_update:UPDATE",
+      "company_policies.company_policies_select_company:SELECT",
       "financial_years.financial_years_definer_insert:INSERT",
       "financial_years.financial_years_definer_select:SELECT",
       "financial_years.financial_years_definer_update:UPDATE",
