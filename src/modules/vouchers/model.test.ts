@@ -5,6 +5,7 @@ import {
   INVOICE_VOUCHER_TYPES,
   isDisplayVoucherType,
   isInvoiceVoucherType,
+  isStockVoucherType,
   isVoucherNotice,
   isVoucherStatus,
   isVoucherType,
@@ -32,7 +33,19 @@ describe("voucher vocabulary", () => {
 
   it("the generic grid still creates only four types; the invoice types are display-only (Phase 3a)", () => {
     expect(INVOICE_VOUCHER_TYPES).toEqual(["sales", "purchase"]);
-    expect(DISPLAY_VOUCHER_TYPES).toEqual(["payment", "receipt", "contra", "journal", "sales", "purchase"]);
+    // the stock adjustment (Phase 3b) is display-only too: it is created only by app.save_stock_adjustment_draft
+    expect(DISPLAY_VOUCHER_TYPES).toEqual([
+      "payment",
+      "receipt",
+      "contra",
+      "journal",
+      "sales",
+      "purchase",
+      "stock_adjustment",
+    ]);
+    expect(isStockVoucherType("stock_adjustment")).toBe(true);
+    for (const t of VOUCHER_TYPES) expect(isStockVoucherType(t)).toBe(false);
+    for (const t of INVOICE_VOUCHER_TYPES) expect(isStockVoucherType(t)).toBe(false);
     for (const t of DISPLAY_VOUCHER_TYPES) expect(isDisplayVoucherType(t)).toBe(true);
     for (const t of INVOICE_VOUCHER_TYPES) {
       expect(isInvoiceVoucherType(t)).toBe(true);

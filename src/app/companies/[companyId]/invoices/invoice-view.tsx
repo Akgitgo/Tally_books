@@ -134,6 +134,12 @@ function LinesTable({ invoice }: { invoice: InvoiceDetail }) {
               <td className="text-muted-foreground px-4 text-center tabular-nums">{l.lineNo}</td>
               <th scope="row" className="px-3 py-2 align-middle font-medium break-words">
                 {l.description}
+                {l.itemName ? (
+                  <span className="text-muted-foreground block text-xs font-normal">
+                    Item: {l.itemName}
+                    {l.itemUnit ? ` (${l.itemUnit})` : ""}
+                  </span>
+                ) : null}
               </th>
               <td className="px-3 text-right whitespace-nowrap tabular-nums">{showQuantity(l.quantity)}</td>
               <td className="px-3 text-right whitespace-nowrap tabular-nums">{showAmount(l.rate)}</td>
@@ -203,6 +209,13 @@ export function PostingsCard({ invoice, voucherHref }: { invoice: InvoiceDetail;
               ? "What this document posted: the database generated these entries from the lines above."
               : "What this draft will post once it is posted. Nothing reaches your books until then."}
           </p>
+          {invoice.postings.some((p) => p.kind === "stock_cost") ? (
+            <p className="text-muted-foreground mt-0.5 text-sm" data-testid="stock-cost-note">
+              The &ldquo;System: stock cost&rdquo; lines are the cost of the goods sold, taken from your stock when it
+              was posted. They are part of your books but not of the invoice: they are not on the printed copy and not
+              in its total.
+            </p>
+          ) : null}
         </div>
         {voucherHref ? (
           <Link className={linkClass} href={voucherHref}>
@@ -236,6 +249,12 @@ export function PostingsCard({ invoice, voucherHref }: { invoice: InvoiceDetail;
               <tr key={p.lineNo} className="h-10">
                 <th scope="row" className="px-4 py-2 align-middle font-medium break-words">
                   {p.ledgerName}
+                  {p.kind === "stock_cost" ? (
+                    <>
+                      {" "}
+                      <Badge variant="neutral">System: stock cost</Badge>
+                    </>
+                  ) : null}
                 </th>
                 <td className="px-3 text-right whitespace-nowrap tabular-nums">{side(p.debit)}</td>
                 <td className="px-4 text-right whitespace-nowrap tabular-nums">{side(p.credit)}</td>

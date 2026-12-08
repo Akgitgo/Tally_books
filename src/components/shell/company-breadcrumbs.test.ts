@@ -51,8 +51,28 @@ describe("companyCrumbs", () => {
     ]);
   });
 
-  it("keeps the plain Settings label outside the invoices section", () => {
+  it("keeps the plain Settings label outside the invoices and stock sections", () => {
     expect(crumbs("/settings").at(-1)).toEqual({ label: "Settings" });
+  });
+
+  it("names the items and stock pages", () => {
+    expect(crumbs("/items").map((c) => c.label)).toEqual(["Sharma Traders", "Items"]);
+    expect(crumbs(`/items/${VOUCHER}`).map((c) => c.label)).toEqual(["Sharma Traders", "Items", "Details"]);
+    expect(crumbs("/stock").map((c) => c.label)).toEqual(["Sharma Traders", "Stock"]);
+    expect(crumbs("/stock/settings").map((c) => c.label)).toEqual(["Sharma Traders", "Stock", "Stock settings"]);
+    expect(crumbs("/stock/adjustments").map((c) => c.label)).toEqual(["Sharma Traders", "Stock", "Stock adjustments"]);
+    expect(crumbs("/stock/adjustments/new").map((c) => c.label)).toEqual([
+      "Sharma Traders",
+      "Stock",
+      "Stock adjustments",
+      "New stock adjustment",
+    ]);
+    expect(crumbs(`/stock/adjustments/${VOUCHER}`).map((c) => c.label)).toEqual([
+      "Sharma Traders",
+      "Stock",
+      "Stock adjustments",
+      "Details",
+    ]);
   });
 
   it("falls back to a readable label for an unknown segment", () => {

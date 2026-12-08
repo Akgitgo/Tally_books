@@ -29,12 +29,18 @@ describe("the policy catalogue (D-061)", () => {
     }
   });
 
-  it("only the year-end treatment is active; the other four say when they will take effect", () => {
-    expect(CHOICE_POLICIES.filter((p) => p.active).map((p) => p.key)).toEqual(["year_end_treatment"]);
+  it("the year-end treatment and the two stock settings are active; the two GST settings say when they will take effect", () => {
+    expect(CHOICE_POLICIES.filter((p) => p.active).map((p) => p.key)).toEqual([
+      "year_end_treatment",
+      "stock_valuation",
+      "negative_stock",
+    ]);
     for (const policy of CHOICE_POLICIES.filter((p) => !p.active)) {
-      expect(policy.inactiveNote, policy.key).toMatch(/^Not active yet: takes effect when (stock|GST) is built$/);
+      expect(policy.inactiveNote, policy.key).toBe("Not active yet: takes effect when GST is built");
     }
-    expect(choiceDefinition("year_end_treatment").inactiveNote).toBeNull();
+    for (const key of ["year_end_treatment", "stock_valuation", "negative_stock"] as const) {
+      expect(choiceDefinition(key).inactiveNote, key).toBeNull();
+    }
   });
 
   it("the defaults are the owner's answers: balance forward, round the invoice total only, weighted average, no negative stock, tax invoices only, 7 years", () => {

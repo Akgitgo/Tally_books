@@ -148,6 +148,10 @@ export default async function NewInvoicePage({
         }}
         parties={parties}
         ledgers={data.ledgers}
+        items={data.items}
+        inventoryLedgerId={data.inventoryLedgerId}
+        stockLedgersChosen={data.stockLedgersChosen}
+        negativeStockAllowed={data.negativeStockAllowed}
         years={data.years}
         roundOff={data.roundOff}
         roundOffGroups={(setting?.groups ?? []).map((g) => ({ id: g.id, label: g.path }))}

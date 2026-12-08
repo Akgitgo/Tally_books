@@ -14,6 +14,11 @@ import { scenario, type Scenario } from "./support/db";
 const UNAUDITED: Record<string, string> = {
   audit_log: "it is the log itself (append-only, D-038)",
   voucher_sequences: "a derived counter: every number it hands out is recorded in the audited voucher UPDATE",
+  // D-064: the three derived stock tables are rebuilt from the audited, immutable stock_movements (a test proves it).
+  stock_layers: "FIFO layers: derived from the audited stock_movements",
+  stock_positions: "running quantity and value: derived from the audited stock_movements",
+  stock_sequences:
+    "the posting-order counter: every number it hands out is recorded on the audited stock_movements row",
 };
 
 /** Business tables that must stay captured whatever else is added (a lower bound, not the whole catalogue). */
@@ -26,9 +31,13 @@ const MUST_BE_AUDITED = [
   "invoice_lines",
   "invoice_settings",
   "invoices",
+  "items",
   "ledgers",
   "memberships",
   "roles",
+  "stock_adjustment_lines",
+  "stock_movements",
+  "stock_settings",
   "users",
   "voucher_lines",
   "voucher_number_formats",
@@ -46,7 +55,7 @@ const MUST_EXCLUDE: Record<string, string[]> = {
 const SECRETISH = /pass|secret|token|hash|ipad|opad|private/i;
 
 describe("coverage: every business change is captured, secrets never are", () => {
-  it("every table of schema app carries the enabled row-level AFTER INSERT OR UPDATE OR DELETE capture trigger, except the documented two", async () => {
+  it("every table of schema app carries the enabled row-level AFTER INSERT OR UPDATE OR DELETE capture trigger, except the documented ones", async () => {
     await scenario(async (s) => {
       const rows = await s.q<{ tbl: string; tgtype: number | null; tgenabled: string | null }>(
         `SELECT c.relname AS tbl, t.tgtype::int AS tgtype, t.tgenabled::text AS tgenabled
@@ -70,7 +79,7 @@ describe("coverage: every business change is captured, secrets never are", () =>
     });
   });
 
-  it("the documented unaudited tables are exactly those two: nothing else has been quietly excluded", async () => {
+  it("the documented unaudited tables are exactly those listed above: nothing else has been quietly excluded", async () => {
     await scenario(async (s) => {
       const rows = await s.q<{ tbl: string }>(
         `SELECT c.relname AS tbl FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace

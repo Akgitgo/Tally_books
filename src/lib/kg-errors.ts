@@ -13,7 +13,7 @@ export const KG_MESSAGES = {
   kg_last_owner: "A company must keep at least one active Owner.",
   kg_self_change: "You cannot change your own membership.",
   kg_invalid_name:
-    "Enter a name of 1 to 200 characters (roles: up to 60; groups and ledgers: up to 100) without control characters.",
+    "Enter a name of 1 to 200 characters (roles: up to 60; groups, ledgers and items: up to 100) without control characters.",
   kg_invalid_legal_name: "The legal name must be at most 200 characters without control characters.",
   kg_invalid_fy_start_month: "Choose a month from January to December.",
   kg_invalid_books_begin_date: "Enter a valid date between 2000 and 2100.",
@@ -82,7 +82,7 @@ export const KG_MESSAGES = {
   kg_invalid_policy: "That is not an allowed choice for this setting.",
   kg_invalid_retention: "Keep records for a whole number of years, at least 7 and at most 100.",
   kg_policy_locked:
-    "The year-end treatment cannot be changed once a financial year has been locked or a closing journal exists.",
+    "The year-end treatment cannot be changed once a financial year has been locked or a closing journal exists. The stock valuation method, the negative-stock choice and the Inventory ledger cannot be changed once any stock has been posted.",
   kg_closing_required:
     "This company closes its years with a closing journal. Use the Year-end page to close and lock this year.",
   kg_closing_not_enabled:
@@ -96,6 +96,22 @@ export const KG_MESSAGES = {
   kg_next_year_missing: "Create the next financial year first: it must start the day after this one ends.",
   kg_too_many_closing_lines:
     "More than 199 income and expense ledgers have a balance in this year, which is more than one closing journal can hold. Contact support.",
+  // Items and perpetual stock (Phase 3b, D-064).
+  kg_negative_stock:
+    "There is not enough stock for that: it would take an item below zero. Receive the stock first, or allow negative stock in Settings.",
+  kg_stock_ledgers_required:
+    "Choose this company's Inventory, Cost of goods sold and Stock adjustment ledgers first (Settings, Stock ledgers), then try again.",
+  kg_stock_ledger_reserved:
+    "The Inventory ledger carries stock postings only. Use an item line for stock, or choose another ledger.",
+  kg_invalid_stock_ledger:
+    "Inventory must be an active asset ledger and Cost of goods sold an active expense ledger. The Inventory ledger cannot also be used as one of the other two.",
+  kg_invalid_stock_lines:
+    "A stock adjustment needs 1 to 100 lines, each with an item, In or Out, a quantity, and (for stock coming in) a total value.",
+  kg_stock_value_zero:
+    "This adjustment has nothing to post. Stock coming in needs a value, and stock going out needs a known cost.",
+  kg_item_inactive: "An item in this document is inactive. Choose an active item or re-activate it first.",
+  kg_item_in_use: "That item already has stock history, so its unit cannot be changed.",
+  kg_invalid_unit: "A unit is 1 to 10 characters without control characters (for example pcs, kg or box).",
 } as const;
 
 export type KgToken = keyof typeof KG_MESSAGES;

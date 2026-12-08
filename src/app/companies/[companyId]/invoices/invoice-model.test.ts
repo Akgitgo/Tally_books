@@ -7,13 +7,17 @@ import {
   computeInvoiceTotals,
   emptyLine,
   exactProduct,
+  exceedsOnHand,
   isBlankLine,
+  itemPatch,
   lineFromSaved,
+  needsNoLedger,
   padRows,
   prepareLines,
   rowIssues,
   signedRoundOff,
   type InvoiceLineState,
+  type ItemChoice,
 } from "./invoice-model";
 
 const LEDGER = "11111111-2222-4333-8444-555555555555";
@@ -181,5 +185,97 @@ describe("lineFromSaved", () => {
     });
     expect(saved).toMatchObject({ quantity: "2.5", rate: "10.00", ledgerId: LEDGER, ledgerLabel: "Sales" });
     expect(lineFromSaved("k", { ...saved, quantity: "10.000", ledgerName: "Sales" }).quantity).toBe("10");
+  });
+});
+
+const ITEM_ID = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+const ITEM: ItemChoice = {
+  id: ITEM_ID,
+  name: "Steel rod",
+  code: "SR-10",
+  unit: "kg",
+  saleRate: "120.00",
+  purchaseRate: "100.00",
+  onHand: "12.500",
+};
+
+describe("item lines (Phase 3b)", () => {
+  it("choosing an item fills the description and the default rate for the document kind, only where nothing is typed", () => {
+    const blank = line({ key: "line-0", ledgerId: "" });
+    expect(itemPatch(blank, ITEM, "sales")).toEqual({
+      itemId: ITEM_ID,
+      itemLabel: "Steel rod",
+      description: "Steel rod",
+      rate: "120.00",
+    });
+    expect(itemPatch(blank, ITEM, "purchase")).toMatchObject({ rate: "100.00" });
+    // Nothing a person typed is overwritten.
+    expect(itemPatch(full("My own words", "2", "99"), ITEM, "sales")).toEqual({
+      itemId: ITEM_ID,
+      itemLabel: "Steel rod",
+    });
+    // An item without a default rate leaves the rate alone.
+    expect(itemPatch(blank, { ...ITEM, saleRate: null }, "sales")).not.toHaveProperty("rate");
+  });
+
+  it("clearing the item clears only the item", () => {
+    expect(itemPatch(line({ itemId: ITEM_ID, itemLabel: "Steel rod" }), undefined, "sales")).toEqual({
+      itemId: "",
+      itemLabel: "",
+    });
+  });
+
+  it("compares the typed quantity with the stock on hand exactly, never rounding", () => {
+    expect(exceedsOnHand("12.5", "12.500")).toBe(false);
+    expect(exceedsOnHand("12.501", "12.500")).toBe(true);
+    expect(exceedsOnHand("1,000", "999.999")).toBe(true);
+    expect(exceedsOnHand("", "5.000")).toBe(false);
+    expect(exceedsOnHand("abc", "5.000")).toBe(false);
+    expect(exceedsOnHand("1", "-2.000")).toBe(true);
+  });
+
+  it("a purchase line for an item needs no ledger (the database posts it to Inventory); a sales line and a plain line do", () => {
+    const itemLine = line({ ledgerId: "", itemId: ITEM_ID, description: "Steel rod", quantity: "1", rate: "5" });
+    expect(needsNoLedger(itemLine, "purchase")).toBe(true);
+    expect(needsNoLedger(itemLine, "sales")).toBe(false);
+    expect(needsNoLedger(line({ ledgerId: "" }), "purchase")).toBe(false);
+    expect(rowIssues(itemLine, true, "purchase")).toEqual([]);
+    expect(rowIssues(itemLine, true, "sales").map((i) => i.field)).toContain("ledger");
+    expect(rowIssues(itemLine, true).map((i) => i.field)).toContain("ledger");
+  });
+
+  it("sends the item id, and no ledger for a purchase item line", () => {
+    const itemLine = line({ ledgerId: "", itemId: ITEM_ID, description: " Steel rod ", quantity: "2", rate: "100" });
+    expect(prepareLines([itemLine], "purchase")).toEqual({
+      lines: [{ description: "Steel rod", quantity: "2", rate: "100", ledgerId: "", itemId: ITEM_ID }],
+      problems: [],
+    });
+    const sales = prepareLines([{ ...itemLine, ledgerId: LEDGER }], "sales");
+    expect(sales.lines[0]).toEqual({
+      description: "Steel rod",
+      quantity: "2",
+      rate: "100",
+      ledgerId: LEDGER,
+      itemId: ITEM_ID,
+    });
+    // A plain line never carries an item id.
+    expect(prepareLines([full("Freight", "1", "50")], "purchase").lines[0]).not.toHaveProperty("itemId");
+    // A sales item line with no income ledger is still refused.
+    expect(prepareLines([itemLine], "sales").problems).toHaveLength(1);
+  });
+
+  it("a saved item line comes back with its item, and a plain one without", () => {
+    const saved = {
+      description: "Steel rod",
+      quantity: "2.000",
+      rate: "100.00",
+      ledgerId: LEDGER,
+      ledgerName: "Sales",
+    };
+    expect(lineFromSaved("k", { ...saved, itemId: ITEM_ID, itemName: "Steel rod" })).toMatchObject({
+      itemId: ITEM_ID,
+      itemLabel: "Steel rod",
+    });
+    expect(lineFromSaved("k", { ...saved, itemId: null, itemName: null })).not.toHaveProperty("itemId");
   });
 });

@@ -133,6 +133,7 @@ const KIND_WORD: Readonly<Record<string, string>> = {
   journal: "journal voucher",
   sales: "sales invoice",
   purchase: "purchase bill",
+  stock_adjustment: "stock adjustment",
 };
 
 const TYPE_WORD: Readonly<Record<string, string>> = {
@@ -142,11 +143,18 @@ const TYPE_WORD: Readonly<Record<string, string>> = {
   journal: "journal",
   sales: "sales invoice",
   purchase: "purchase bill",
+  stock_adjustment: "stock adjustment",
 };
 
-/** `voucher` for the four voucher types, `sales invoice` / `purchase bill` for the invoice types. */
+/** `voucher` for the four voucher types, `sales invoice` / `purchase bill` for the invoice types, `stock adjustment` for that type. */
 function titleKind(type: string | null): string {
-  return type === "sales" ? "sales invoice" : type === "purchase" ? "purchase bill" : "voucher";
+  return type === "sales"
+    ? "sales invoice"
+    : type === "purchase"
+      ? "purchase bill"
+      : type === "stock_adjustment"
+        ? "stock adjustment"
+        : "voucher";
 }
 
 function has(map: Readonly<Record<string, string>>, key: string | null): key is string {
@@ -179,6 +187,10 @@ export const ENTITY_LABELS: Readonly<Record<string, string>> = {
   invoices: "Invoices",
   invoice_lines: "Invoice lines",
   invoice_settings: "Invoice settings",
+  items: "Items",
+  stock_settings: "Stock settings",
+  stock_movements: "Stock movements",
+  stock_adjustment_lines: "Stock adjustment lines",
   company_policies: "Company policies",
 };
 
@@ -224,6 +236,7 @@ const HIDDEN_KEYS = new Set([
   "reversed_at",
   "reversed_by",
   "idempotency_key",
+  "posting_seq",
   "token_hash",
   "jwt_ipad",
   "jwt_opad",
@@ -271,6 +284,17 @@ const FIELD_LABELS: Readonly<Record<string, string>> = {
   quantity: "Quantity",
   rate: "Rate",
   amount: "Amount",
+  unit: "Unit",
+  sale_rate: "Sale rate",
+  purchase_rate: "Purchase rate",
+  direction: "Direction",
+  value: "Value",
+  movement_date: "Movement date",
+  movement_type: "Movement type",
+  qty_in: "Quantity in",
+  qty_out: "Quantity out",
+  value_in: "Value in",
+  value_out: "Value out",
   prefix: "Prefix",
   min_digits: "Minimum digits",
   permissions: "Permissions",
@@ -293,6 +317,7 @@ const ENTITY_FIELD_LABELS: Readonly<Record<string, Readonly<Record<string, strin
   account_groups: { name: "Group name", is_active: "Group active" },
   financial_years: { label: "Year label", status: "Year status" },
   vouchers: { status: "Voucher status", number: "Voucher number" },
+  items: { name: "Item name", code: "Item code", is_active: "Item active" },
 };
 
 export function fieldLabel(entityType: string, key: string): string {
@@ -301,7 +326,20 @@ export function fieldLabel(entityType: string, key: string): string {
   return Object.hasOwn(FIELD_LABELS, key) ? (FIELD_LABELS[key] ?? humanize(key)) : humanize(key.replace(/_id$/, ""));
 }
 
-const MONEY_KEYS = new Set(["debit", "credit", "subtotal", "round_off", "total", "rate", "amount"]);
+const MONEY_KEYS = new Set([
+  "debit",
+  "credit",
+  "subtotal",
+  "round_off",
+  "total",
+  "rate",
+  "amount",
+  "sale_rate",
+  "purchase_rate",
+  "value",
+  "value_in",
+  "value_out",
+]);
 const TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/;
 const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
@@ -465,6 +503,15 @@ export function extractAmount(
     case "invoice_lines":
       found = decimalOf(img.amount);
       break;
+    case "stock_adjustment_lines":
+      found = decimalOf(img.value);
+      break;
+    case "stock_movements": {
+      const valueIn = decimalOf(img.value_in);
+      const valueOut = decimalOf(img.value_out);
+      found = valueIn !== null && !Money.parse(valueIn).isZero() ? valueIn : valueOut;
+      break;
+    }
     case "vouchers":
       found = rec.after?.status === "posted" ? decimalOf(rec.voucherTotal) : null;
       break;
@@ -620,6 +667,34 @@ function triggerSentence(rec: AuditRecord): string {
     }
     case "invoice_settings":
       return removed ? "Removed the Round Off ledger setting" : "Chose the Round Off ledger for invoices";
+    case "items": {
+      const name = field(rec, "name");
+      if (created) return named("Created item", name);
+      if (removed) return named("Deleted item", name);
+      return togglePhrase(b.is_active, a.is_active, "item", name) ?? named("Changed item", name);
+    }
+    case "stock_settings":
+      return created
+        ? "Chose the Inventory, Cost of goods sold and Stock adjustment ledgers"
+        : removed
+          ? "Removed the stock ledger settings"
+          : "Changed the stock ledger settings";
+    case "stock_movements": {
+      const where = targetOf(rec);
+      if (a.movement_type === "reversal" || b.movement_type === "reversal") {
+        return `Put stock back at its recorded cost for ${where}`;
+      }
+      const moved = hasQuantity(a.qty_in ?? b.qty_in) ? "in" : "out";
+      return `Recorded stock moving ${moved} for ${where}`;
+    }
+    case "stock_adjustment_lines": {
+      const where = targetOf(rec);
+      return created
+        ? `Added a line to ${where}`
+        : removed
+          ? `Removed a line from ${where}`
+          : `Changed a line of ${where}`;
+    }
     case "company_policies": {
       if (created) return "Created the company policies";
       if (removed) return "Removed the company policies";
@@ -636,6 +711,11 @@ function targetOf(rec: Pick<AuditRecord, "entityType" | "before" | "after" | "vo
   const kind = titleKind(cleanText(rec.voucherType, 20));
   const number = voucherNumberOf(rec);
   return number ? `${kind} ${number}` : `a draft ${kind}`;
+}
+
+/** A decimal-string quantity that is not zero (`"10.000"` yes, `"0.000"` no); anything that is not text is "no quantity". */
+function hasQuantity(value: unknown): boolean {
+  return typeof value === "string" && !/^-?0*(\.0*)?$/.test(value.trim());
 }
 
 function lineSide(img: Record<string, unknown>): "debit" | "credit" {

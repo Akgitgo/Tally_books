@@ -1,7 +1,7 @@
 // Khata Grid - Prisma schema. Mirrors the tables for typing; Prisma Migrate applies the SQL in prisma/migrations.
 // Everything Prisma cannot model (CHECK constraints, exclusion constraints, triggers, RLS, grants, functions,
 // domains) is hand-written SQL inside those migration files (D-003). Tables: users, companies, roles, memberships
-// (Phase 0B, D-023); audit_log, financial_years, invitations (Phase 1A, D-039..D-042); account_groups, ledgers (Phase 1B, D-051); vouchers and posting (Phase 1C, D-053). The application never
+// (Phase 0B, D-023); audit_log, financial_years, invitations (Phase 1A, D-039..D-042); account_groups, ledgers (Phase 1B, D-051); vouchers and posting (Phase 1C, D-053); items and perpetual stock (Phase 3b, D-064). The application never
 // writes these through Prisma models: writes are SECURITY DEFINER functions called with tagged raw SQL (D-040).
 // Money columns, when they arrive, use the `app.money_amount` domain (docs/money.md).
 
@@ -48,6 +48,8 @@ model Company {
   voucherNumberFormats VoucherNumberFormat[]
   invitations          Invitation[]
   policies             CompanyPolicy?
+  items                Item[]
+  stockSequence        StockSequence?
 
   @@map("companies")
   @@schema("app")
@@ -185,6 +187,9 @@ model Ledger {
   invoicesAsParty  Invoice[]        @relation("InvoiceParty")
   invoiceLines     InvoiceLine[]
   roundOffSettings InvoiceSetting[]
+  inventoryOf      StockSetting[]   @relation("StockInventoryLedger")
+  cogsOf           StockSetting[]   @relation("StockCogsLedger")
+  adjustmentOf     StockSetting[]   @relation("StockAdjustmentLedger")
 
   @@unique([companyId, id])
   @@index([companyId, groupId], map: "ledgers_company_group_idx")
@@ -196,35 +201,38 @@ model Ledger {
 /// Vouchers (Phase 1C, D-053). Draft | posted | discarded. A posted or discarded voucher is immutable (trigger
 /// vouchers_guard); numbers are assigned at posting. Four types with manual amounts only (Q-006b is open).
 model Voucher {
-  id                  String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  companyId           String            @map("company_id") @db.Uuid
-  /// payment | receipt | contra | journal | sales | purchase (CHECK vouchers_type_valid); sales and purchase only through save_invoice_draft
-  voucherType         String            @map("voucher_type")
-  voucherDate         DateTime          @map("voucher_date") @db.Date
-  fyId                String?           @map("fy_id") @db.Uuid
-  number              String?
-  narration           String?
+  id                   String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId            String                @map("company_id") @db.Uuid
+  /// payment | receipt | contra | journal | sales | purchase | stock_adjustment (CHECK vouchers_type_valid); sales and purchase only
+  /// through save_invoice_draft, stock_adjustment only through save_stock_adjustment_draft
+  voucherType          String                @map("voucher_type")
+  voucherDate          DateTime              @map("voucher_date") @db.Date
+  fyId                 String?               @map("fy_id") @db.Uuid
+  number               String?
+  narration            String?
   /// draft | posted | discarded (CHECK vouchers_status_valid)
-  status              String            @default("draft")
-  replacesVoucherId   String?           @map("replaces_voucher_id") @db.Uuid
-  idempotencyKey      String?           @map("idempotency_key")
-  createdAt           DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
-  createdBy           String?           @map("created_by") @db.Uuid
-  postedAt            DateTime?         @map("posted_at") @db.Timestamptz(6)
-  postedBy            String?           @map("posted_by") @db.Uuid
-  discardedAt         DateTime?         @map("discarded_at") @db.Timestamptz(6)
-  discardedBy         String?           @map("discarded_by") @db.Uuid
+  status               String                @default("draft")
+  replacesVoucherId    String?               @map("replaces_voucher_id") @db.Uuid
+  idempotencyKey       String?               @map("idempotency_key")
+  createdAt            DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdBy            String?               @map("created_by") @db.Uuid
+  postedAt             DateTime?             @map("posted_at") @db.Timestamptz(6)
+  postedBy             String?               @map("posted_by") @db.Uuid
+  discardedAt          DateTime?             @map("discarded_at") @db.Timestamptz(6)
+  discardedBy          String?               @map("discarded_by") @db.Uuid
   /// True only for the year-end closing journal of a company on the `close_to_reserves` treatment and the reversal of one
   /// (D-061). Set at creation by app.close_year_to_reserves / the re-open reversal only; immutable (guard trigger).
-  isYearEndClosing    Boolean           @default(false) @map("is_year_end_closing")
-  company             Company           @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  financialYear       FinancialYear?    @relation(fields: [companyId, fyId], references: [companyId, id], onDelete: Restrict, map: "vouchers_fy_fkey")
-  replaces            Voucher?          @relation("Replacement", fields: [companyId, replacesVoucherId], references: [companyId, id], onDelete: Restrict, map: "vouchers_replaces_fkey")
-  replacements        Voucher[]         @relation("Replacement")
-  lines               VoucherLine[]
-  reversalsAsOriginal VoucherReversal[] @relation("ReversalOriginal")
-  reversalsAsReversal VoucherReversal[] @relation("ReversalVoucher")
-  invoice             Invoice?
+  isYearEndClosing     Boolean               @default(false) @map("is_year_end_closing")
+  company              Company               @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  financialYear        FinancialYear?        @relation(fields: [companyId, fyId], references: [companyId, id], onDelete: Restrict, map: "vouchers_fy_fkey")
+  replaces             Voucher?              @relation("Replacement", fields: [companyId, replacesVoucherId], references: [companyId, id], onDelete: Restrict, map: "vouchers_replaces_fkey")
+  replacements         Voucher[]             @relation("Replacement")
+  lines                VoucherLine[]
+  reversalsAsOriginal  VoucherReversal[]     @relation("ReversalOriginal")
+  reversalsAsReversal  VoucherReversal[]     @relation("ReversalVoucher")
+  invoice              Invoice?
+  stockMovements       StockMovement[]
+  stockAdjustmentLines StockAdjustmentLine[]
 
   @@unique([companyId, id])
   @@index([companyId, status, voucherDate(sort: Desc), id], map: "vouchers_company_status_date_idx")
@@ -244,6 +252,8 @@ model VoucherLine {
   debit     Decimal @default(0) @db.Decimal
   credit    Decimal @default(0) @db.Decimal
   narration String?
+  /// normal | stock_cost (CHECK voucher_lines_kind_valid): a stock_cost line is the system pair written at posting (Dr COGS / Cr Inventory)
+  lineKind  String  @default("normal") @map("line_kind")
   voucher   Voucher @relation(fields: [companyId, voucherId], references: [companyId, id], onDelete: Restrict, map: "voucher_lines_voucher_fkey")
   ledger    Ledger  @relation(fields: [companyId, ledgerId], references: [companyId, id], onDelete: Restrict, map: "voucher_lines_ledger_fkey")
 
@@ -332,8 +342,11 @@ model InvoiceLine {
   rate        Decimal @db.Decimal
   amount      Decimal @db.Decimal
   ledgerId    String  @map("ledger_id") @db.Uuid
+  /// The item sold or bought on this line (Phase 3b, D-064); NULL = a plain line that behaves exactly as before.
+  itemId      String? @map("item_id") @db.Uuid
   invoice     Invoice @relation(fields: [companyId, voucherId], references: [companyId, voucherId], onDelete: Restrict, map: "invoice_lines_invoice_fkey")
   ledger      Ledger  @relation(fields: [companyId, ledgerId], references: [companyId, id], onDelete: Restrict, map: "invoice_lines_ledger_fkey")
+  item        Item?   @relation(fields: [companyId, itemId], references: [companyId, id], onDelete: Restrict, map: "invoice_lines_item_fkey")
 
   @@id([voucherId, lineNo])
   @@index([companyId, ledgerId], map: "invoice_lines_company_ledger_idx")
@@ -373,6 +386,149 @@ model InvoiceSetting {
   roundOffLedger   Ledger @relation(fields: [companyId, roundOffLedgerId], references: [companyId, id], onDelete: Restrict, map: "invoice_settings_round_off_ledger_fkey")
 
   @@map("invoice_settings")
+  @@schema("app")
+}
+
+/// An item (Phase 3b, D-064): master data for goods bought and sold. Never deleted, only deactivated (is_active). Name and
+/// code are unique per company, case-insensitively (expression indexes, not modelled here). Written only by app.create_item,
+/// app.update_item and app.set_item_active. The unit never changes once the item has stock history (trigger items_guard).
+model Item {
+  id                   String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId            String                @map("company_id") @db.Uuid
+  name                 String
+  code                 String?
+  unit                 String
+  isActive             Boolean               @default(true) @map("is_active")
+  /// Optional default rates (app.money_amount); only suggestions on a new invoice line.
+  saleRate             Decimal?              @map("sale_rate") @db.Decimal
+  purchaseRate         Decimal?              @map("purchase_rate") @db.Decimal
+  createdAt            DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdBy            String?               @map("created_by") @db.Uuid
+  updatedAt            DateTime              @default(now()) @map("updated_at") @db.Timestamptz(6)
+  updatedBy            String?               @map("updated_by") @db.Uuid
+  company              Company               @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  invoiceLines         InvoiceLine[]
+  positions            StockPosition[]
+  movements            StockMovement[]
+  layers               StockLayer[]
+  stockAdjustmentLines StockAdjustmentLine[]
+
+  @@unique([companyId, id])
+  @@map("items")
+  @@schema("app")
+}
+
+/// The company's stock ledgers (a row exists only once they were chosen, all three together). Written only by
+/// app.set_stock_ledgers (permission company.update). The Inventory ledger cannot change once a stock movement exists.
+model StockSetting {
+  companyId          String @id @map("company_id") @db.Uuid
+  inventoryLedgerId  String @map("inventory_ledger_id") @db.Uuid
+  cogsLedgerId       String @map("cogs_ledger_id") @db.Uuid
+  adjustmentLedgerId String @map("adjustment_ledger_id") @db.Uuid
+  inventoryLedger    Ledger @relation("StockInventoryLedger", fields: [companyId, inventoryLedgerId], references: [companyId, id], onDelete: Restrict, map: "stock_settings_inventory_fkey")
+  cogsLedger         Ledger @relation("StockCogsLedger", fields: [companyId, cogsLedgerId], references: [companyId, id], onDelete: Restrict, map: "stock_settings_cogs_fkey")
+  adjustmentLedger   Ledger @relation("StockAdjustmentLedger", fields: [companyId, adjustmentLedgerId], references: [companyId, id], onDelete: Restrict, map: "stock_settings_adjustment_fkey")
+
+  @@map("stock_settings")
+  @@schema("app")
+}
+
+/// The posting-order counter of a company's stock (internal; definer-only). Its row lock serialises all stock postings.
+model StockSequence {
+  companyId String  @id @map("company_id") @db.Uuid
+  lastSeq   BigInt  @map("last_seq")
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Restrict, map: "stock_sequences_company_fkey")
+
+  @@map("stock_sequences")
+  @@schema("app")
+}
+
+/// Running quantity and value per item. Derived: the movements are the record and rebuild it (docs/features/3b-items-and-stock.md).
+model StockPosition {
+  companyId   String   @map("company_id") @db.Uuid
+  itemId      String   @map("item_id") @db.Uuid
+  qty         Decimal  @default(0) @db.Decimal(18, 3)
+  value       Decimal  @default(0) @db.Decimal
+  /// The most recent purchase or adjustment-in that had a value: the "last known unit cost" of negative stock.
+  lastInQty   Decimal  @default(0) @map("last_in_qty") @db.Decimal(18, 3)
+  lastInValue Decimal  @default(0) @map("last_in_value") @db.Decimal
+  updatedAt   DateTime @default(dbgenerated("clock_timestamp()")) @map("updated_at") @db.Timestamptz(6)
+  item        Item     @relation(fields: [companyId, itemId], references: [companyId, id], onDelete: Restrict, map: "stock_positions_item_fkey")
+
+  @@id([companyId, itemId])
+  @@map("stock_positions")
+  @@schema("app")
+}
+
+/// The stock ledger: one immutable row per movement (triggers reject UPDATE, DELETE and TRUNCATE). Written only by the
+/// internal definer functions while a voucher is being posted, in the same transaction.
+model StockMovement {
+  id                 String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId          String          @map("company_id") @db.Uuid
+  itemId             String          @map("item_id") @db.Uuid
+  voucherId          String          @map("voucher_id") @db.Uuid
+  lineNo             Int             @map("line_no")
+  movementDate       DateTime        @map("movement_date") @db.Date
+  /// purchase | sale | adjustment | reversal (CHECK stock_movements_type_valid)
+  movementType       String          @map("movement_type")
+  qtyIn              Decimal         @default(0) @map("qty_in") @db.Decimal(18, 3)
+  qtyOut             Decimal         @default(0) @map("qty_out") @db.Decimal(18, 3)
+  valueIn            Decimal         @default(0) @map("value_in") @db.Decimal
+  valueOut           Decimal         @default(0) @map("value_out") @db.Decimal
+  /// The company's posting order (stock_sequences); unique per company.
+  postingSeq         BigInt          @map("posting_seq")
+  reversesMovementId String?         @map("reverses_movement_id") @db.Uuid
+  createdAt          DateTime        @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(6)
+  item               Item            @relation(fields: [companyId, itemId], references: [companyId, id], onDelete: Restrict, map: "stock_movements_item_fkey")
+  voucher            Voucher         @relation(fields: [companyId, voucherId], references: [companyId, id], onDelete: Restrict, map: "stock_movements_voucher_fkey")
+  reverses           StockMovement?  @relation("MovementReversal", fields: [companyId, reversesMovementId], references: [companyId, id], onDelete: Restrict, map: "stock_movements_reverses_fkey")
+  reversedBy         StockMovement[] @relation("MovementReversal")
+  layer              StockLayer?
+
+  @@unique([companyId, id])
+  @@unique([companyId, postingSeq], map: "stock_movements_seq_key")
+  @@index([companyId, itemId, postingSeq], map: "stock_movements_item_idx")
+  @@index([companyId, voucherId], map: "stock_movements_voucher_idx")
+  @@index([companyId, movementDate], map: "stock_movements_date_idx")
+  @@map("stock_movements")
+  @@schema("app")
+}
+
+/// FIFO layers (internal; definer-only): the part of one receipt that is still on hand.
+model StockLayer {
+  id               String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId        String        @map("company_id") @db.Uuid
+  itemId           String        @map("item_id") @db.Uuid
+  sourceMovementId String        @map("source_movement_id") @db.Uuid
+  seq              BigInt
+  qtyIn            Decimal       @map("qty_in") @db.Decimal(18, 3)
+  qtyRemaining     Decimal       @map("qty_remaining") @db.Decimal(18, 3)
+  valueRemaining   Decimal       @map("value_remaining") @db.Decimal
+  item             Item          @relation(fields: [companyId, itemId], references: [companyId, id], onDelete: Restrict, map: "stock_layers_item_fkey")
+  source           StockMovement @relation(fields: [companyId, sourceMovementId], references: [companyId, id], onDelete: Restrict, map: "stock_layers_source_fkey")
+
+  @@unique([companyId, sourceMovementId], map: "stock_layers_source_key")
+  @@map("stock_layers")
+  @@schema("app")
+}
+
+/// The lines of a stock adjustment voucher (opening stock, count differences). `value` is the TOTAL value of an 'in' line.
+model StockAdjustmentLine {
+  voucherId String   @map("voucher_id") @db.Uuid
+  lineNo    Int      @map("line_no")
+  companyId String   @map("company_id") @db.Uuid
+  itemId    String   @map("item_id") @db.Uuid
+  /// in | out (CHECK stock_adjustment_lines_direction_valid)
+  direction String
+  quantity  Decimal  @db.Decimal(18, 3)
+  value     Decimal? @db.Decimal
+  reason    String?
+  voucher   Voucher  @relation(fields: [companyId, voucherId], references: [companyId, id], onDelete: Restrict, map: "stock_adjustment_lines_voucher_fkey")
+  item      Item     @relation(fields: [companyId, itemId], references: [companyId, id], onDelete: Restrict, map: "stock_adjustment_lines_item_fkey")
+
+  @@id([voucherId, lineNo])
+  @@index([companyId, itemId], map: "stock_adjustment_lines_item_idx")
+  @@map("stock_adjustment_lines")
   @@schema("app")
 }
 

@@ -5,9 +5,11 @@
  * active today. It is PURE (no server code), so the Settings screen and the tests read the same list the database
  * CHECK constraints (migration 20261202000000_company_policies) were written from.
  *
- * Only the year-end treatment is ACTIVE. The next four are recorded and audited and nothing reads them yet: each is
- * wired in when its module (stock, GST) is built, with both options and tests. The retention period is a recorded value
- * (nothing is ever deleted automatically). No accounting, tax or stock behaviour is implemented here.
+ * The year-end treatment and, since Phase 3b (D-064), the stock valuation method and the negative-stock choice are ACTIVE:
+ * the stock module reads them, both options of each are built and tested, and they cannot be changed once a posted stock
+ * movement exists. The tax rounding and the GST scope are recorded and audited and nothing reads them yet: each is wired in
+ * when GST is built, with both options and tests. The retention period is a recorded value (nothing is ever deleted
+ * automatically). No accounting, tax or stock behaviour is implemented in this file.
  */
 
 export const YEAR_END_TREATMENTS = ["balance_forward", "close_to_reserves"] as const;
@@ -81,7 +83,6 @@ export interface ChoicePolicyDefinition {
   options: readonly [PolicyOption, PolicyOption];
 }
 
-const NOT_ACTIVE_STOCK = "Not active yet: takes effect when stock is built";
 const NOT_ACTIVE_GST = "Not active yet: takes effect when GST is built";
 
 export const CHOICE_POLICIES: readonly ChoicePolicyDefinition[] = [
@@ -133,8 +134,8 @@ export const CHOICE_POLICIES: readonly ChoicePolicyDefinition[] = [
     key: "stock_valuation",
     title: "Stock valuation",
     question: "How is the cost of stock that is sold or issued worked out?",
-    active: false,
-    inactiveNote: NOT_ACTIVE_STOCK,
+    active: true,
+    inactiveNote: null,
     options: [
       {
         value: "weighted_average",
@@ -154,8 +155,8 @@ export const CHOICE_POLICIES: readonly ChoicePolicyDefinition[] = [
     key: "negative_stock",
     title: "Negative stock",
     question: "May a sale or issue take a stock quantity below zero?",
-    active: false,
-    inactiveNote: NOT_ACTIVE_STOCK,
+    active: true,
+    inactiveNote: null,
     options: [
       {
         value: "not_allowed",
@@ -166,7 +167,8 @@ export const CHOICE_POLICIES: readonly ChoicePolicyDefinition[] = [
       {
         value: "allowed",
         label: "Allowed",
-        summary: "Stock can go below zero, for example when a bill is entered before the purchase.",
+        summary:
+          "Stock can go below zero, for example when a bill is entered before the purchase. The quantity that is short is costed at the last known unit cost (nothing if the item never had one).",
         isDefault: false,
       },
     ],

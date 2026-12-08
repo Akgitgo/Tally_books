@@ -69,7 +69,7 @@ import {
  *
  * The rules (exact `quantity x rate`, CA-12 rounding of the TOTAL only, the generated postings, immutability once posted,
  * gapless never-reassigned numbers) live in the database; this module only calls the reviewed functions. No GST, discount,
- * tax or stock exists: none is specified.
+ * tax exists: none is specified. Stock (Phase 3b, D-064) is the `@/modules/stock` module; an invoice line may carry an item.
  */
 
 export {
@@ -445,6 +445,10 @@ export interface InvoiceLineView {
   /** The ledger's name; a person who may not see the chart gets a neutral word instead. */
   ledgerName: string;
   ledgerActive: boolean;
+  /** The item sold or bought on this line (Phase 3b, D-064); `null` for a plain line. A person who may not see items gets a neutral name. */
+  itemId: string | null;
+  itemName: string | null;
+  itemUnit: string | null;
 }
 
 export interface InvoicePosting {
@@ -453,6 +457,8 @@ export interface InvoicePosting {
   ledgerName: string;
   debit: string;
   credit: string;
+  /** `stock_cost` = a SYSTEM line written at posting (cost of goods sold against Inventory): part of the books, never of the invoice. */
+  kind: "normal" | "stock_cost";
 }
 
 export interface InvoiceDetail {
@@ -563,20 +569,32 @@ export async function getInvoice(
         ledger_id: string;
         ledger_name: string | null;
         ledger_active: boolean | null;
+        item_id: string | null;
+        item_name: string | null;
+        item_unit: string | null;
       }[]
     >`
       SELECT l.line_no::int AS line_no, l.description, l.quantity::numeric(15,3)::text AS quantity,
              l.rate::numeric(18,2)::text AS rate, l.amount::numeric(18,2)::text AS amount,
-             l.ledger_id::text AS ledger_id, g.name AS ledger_name, g.is_active AS ledger_active
+             l.ledger_id::text AS ledger_id, g.name AS ledger_name, g.is_active AS ledger_active,
+             l.item_id::text AS item_id, it.name AS item_name, it.unit AS item_unit
         FROM app.invoice_lines l
         LEFT JOIN app.ledgers g ON g.company_id = l.company_id AND g.id = l.ledger_id
+        LEFT JOIN app.items it ON it.company_id = l.company_id AND it.id = l.item_id
        WHERE l.voucher_id = ${voucherId}::uuid AND l.company_id = app.current_company_id()
        ORDER BY l.line_no`;
     const postingRows = await tx.$queryRaw<
-      { line_no: number; ledger_id: string; ledger_name: string | null; debit: string; credit: string }[]
+      {
+        line_no: number;
+        ledger_id: string;
+        ledger_name: string | null;
+        debit: string;
+        credit: string;
+        line_kind: string;
+      }[]
     >`
       SELECT l.line_no::int AS line_no, l.ledger_id::text AS ledger_id, g.name AS ledger_name,
-             l.debit::numeric(18,2)::text AS debit, l.credit::numeric(18,2)::text AS credit
+             l.debit::numeric(18,2)::text AS debit, l.credit::numeric(18,2)::text AS credit, l.line_kind
         FROM app.voucher_lines l
         LEFT JOIN app.ledgers g ON g.company_id = l.company_id AND g.id = l.ledger_id
        WHERE l.voucher_id = ${voucherId}::uuid AND l.company_id = app.current_company_id()
@@ -613,6 +631,9 @@ export async function getInvoice(
           ledgerId: l.ledger_id,
           ledgerName: l.ledger_name ?? "Ledger",
           ledgerActive: l.ledger_active ?? true,
+          itemId: l.item_id,
+          itemName: l.item_id ? (l.item_name ?? "Item") : null,
+          itemUnit: l.item_id ? (l.item_unit ?? "") : null,
         })),
         subtotal: row.subtotal,
         roundOff: row.round_off,
@@ -624,6 +645,7 @@ export async function getInvoice(
           ledgerName: p.ledger_name ?? "Ledger",
           debit: p.debit,
           credit: p.credit,
+          kind: p.line_kind === "stock_cost" ? "stock_cost" : "normal",
         })),
         postedAt: row.posted_at,
         reversedBy: reversedBy ? { ...reversedBy, reason: row.reversed_by_reason ?? "" } : null,
@@ -659,12 +681,35 @@ export interface RoundOffLedger {
   active: boolean;
 }
 
+/** An active item for the line picker (Phase 3b, D-064). Amounts and quantities are decimal STRINGS. */
+export interface InvoiceItemOption {
+  id: string;
+  name: string;
+  code: string | null;
+  unit: string;
+  /** The item's default rates (suggestions for a new line); `null` = none set. */
+  saleRate: string | null;
+  purchaseRate: string | null;
+  /** The quantity on hand now ("12.500", may be negative with negative stock allowed): a hint on sales lines, never the check. */
+  onHand: string;
+}
+
 export interface InvoiceFormData {
   kind: InvoiceKind;
   /** Active parties, those matching the kind first. Empty for someone without `accounts.view` (row-level security). */
   parties: InvoicePartyOption[];
   /** Active ledgers with their group path, for the line ledger picker. No class is imposed on a line ledger. */
   ledgers: LedgerOption[];
+  /**
+   * Active items for the item picker (empty without `accounts.view`). `stockLedgersChosen` is false until the company has
+   * chosen its Inventory, cost and adjustment ledgers: item lines are refused until then.
+   */
+  items: InvoiceItemOption[];
+  stockLedgersChosen: boolean;
+  /** The Inventory ledger: it carries stock postings only, so a plain line may not use it. `null` until chosen. */
+  inventoryLedgerId: string | null;
+  /** The company's negative-stock choice (a hint for the on-hand warning; the database decides). */
+  negativeStockAllowed: boolean;
   /** The company's Round Off ledger; `null` until chosen (an invoice that needs a round-off is refused until then). */
   roundOff: RoundOffLedger | null;
   years: YearOption[];
@@ -705,6 +750,44 @@ async function loadLedgerOptions(tx: Tx): Promise<LedgerOption[]> {
      ORDER BY lower(l.name), l.id`;
 }
 
+/** Active items with their rates and quantity on hand, for the line picker (at most 1000; the picker filters on the client). */
+async function loadItemOptions(tx: Tx): Promise<InvoiceItemOption[]> {
+  const rows = await tx.$queryRaw<
+    {
+      id: string;
+      name: string;
+      code: string | null;
+      unit: string;
+      sale_rate: string | null;
+      purchase_rate: string | null;
+      on_hand: string;
+    }[]
+  >`
+    SELECT i.id::text AS id, i.name, i.code, i.unit, i.sale_rate::numeric(18,2)::text AS sale_rate,
+           i.purchase_rate::numeric(18,2)::text AS purchase_rate, coalesce(p.qty, 0)::numeric(18,3)::text AS on_hand
+      FROM app.items i
+      LEFT JOIN app.stock_positions p ON p.company_id = i.company_id AND p.item_id = i.id
+     WHERE i.company_id = app.current_company_id() AND i.is_active
+     ORDER BY lower(i.name), i.id
+     LIMIT 1000`;
+  return rows.map((r) => ({
+    id: r.id,
+    name: r.name,
+    code: r.code,
+    unit: r.unit,
+    saleRate: r.sale_rate,
+    purchaseRate: r.purchase_rate,
+    onHand: r.on_hand,
+  }));
+}
+
+async function loadStockHints(tx: Tx): Promise<{ inventoryLedgerId: string | null; negativeStockAllowed: boolean }> {
+  const [row] = await tx.$queryRaw<{ inventory: string | null; negative: string | null }[]>`
+    SELECT (SELECT s.inventory_ledger_id::text FROM app.stock_settings s WHERE s.company_id = app.current_company_id()) AS inventory,
+           (SELECT p.negative_stock FROM app.company_policies p WHERE p.company_id = app.current_company_id()) AS negative`;
+  return { inventoryLedgerId: row?.inventory ?? null, negativeStockAllowed: row?.negative === "allowed" };
+}
+
 async function loadRoundOff(tx: Tx): Promise<RoundOffLedger | null> {
   const [row] = await tx.$queryRaw<{ id: string; name: string | null; active: boolean | null }[]>`
     SELECT s.round_off_ledger_id::text AS id, g.name, g.is_active AS active
@@ -731,10 +814,15 @@ export async function getInvoiceFormData(
     >`
       SELECT id::text AS id, label, start_date::text AS start_date, end_date::text AS end_date, status
         FROM app.financial_years WHERE company_id = app.current_company_id() ORDER BY start_date DESC`;
+    const hints = await loadStockHints(tx);
     return {
       kind,
       parties: await loadParties(tx, kind),
       ledgers: await loadLedgerOptions(tx),
+      items: await loadItemOptions(tx),
+      stockLedgersChosen: hints.inventoryLedgerId !== null,
+      inventoryLedgerId: hints.inventoryLedgerId,
+      negativeStockAllowed: hints.negativeStockAllowed,
       roundOff: await loadRoundOff(tx),
       years: years.map((y) => ({
         id: y.id,
@@ -830,7 +918,13 @@ async function run<S extends z.ZodType, T>(
 /** The lines in the shape the database function reads: quantities and rates stay decimal STRINGS (never JSON numbers). */
 function linesJson(input: SaveInvoiceInput): string {
   return JSON.stringify(
-    input.lines.map((l) => ({ description: l.description, quantity: l.quantity, rate: l.rate, ledger_id: l.ledgerId })),
+    input.lines.map((l) => ({
+      description: l.description,
+      quantity: l.quantity,
+      rate: l.rate,
+      ledger_id: l.ledgerId,
+      item_id: l.itemId,
+    })),
   );
 }
 
@@ -849,7 +943,8 @@ async function saveIn(tx: Tx, input: SaveInvoiceInput): Promise<string> {
  * call created. Needs `vouchers.create`. Returns the voucher id.
  *
  * `raw`: `{ id?: string | null, kind: "sales" | "purchase", partyId, date, dueDate?, partyReference?, notes?,
- *           lines: { description, quantity, rate, ledgerId }[] (1..100), idempotencyKey? }`.
+ *           lines: { description, quantity, rate, ledgerId?, itemId? }[] (1..100), idempotencyKey? }`. An item line of a
+ *           purchase bill needs no ledger (it is posted to the Inventory ledger); a plain line always does.
  */
 export async function saveInvoiceDraft(
   user: VerifiedUser,

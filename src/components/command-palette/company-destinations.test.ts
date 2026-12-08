@@ -18,6 +18,8 @@ describe("companyDestinations", () => {
       "Parties",
       "Vouchers",
       "Invoices",
+      "Items",
+      "Stock",
       "Reports",
       "Audit log",
       "Settings",
@@ -36,6 +38,9 @@ describe("companyDestinations", () => {
       "New sales invoice",
       "New purchase bill",
       "Invoice settings",
+      "Stock adjustments",
+      "New stock adjustment",
+      "Stock settings",
     ]);
   });
 
@@ -53,6 +58,8 @@ describe("companyDestinations", () => {
       "Parties",
       "Vouchers",
       "Invoices",
+      "Items",
+      "Stock",
       "Reports",
       "Settings",
       "Day Book",
@@ -64,9 +71,12 @@ describe("companyDestinations", () => {
       "Payables ageing",
       "Opening balances",
       "Invoice settings",
+      "Stock adjustments",
+      "Stock settings",
     ]);
     expect(labels).not.toContain("New sales invoice");
     expect(labels).not.toContain("New purchase bill");
+    expect(labels).not.toContain("New stock adjustment");
     expect(labels).not.toContain("Roles");
     expect(labels).not.toContain("Audit log");
   });
@@ -93,6 +103,7 @@ describe("companyDestinations", () => {
     expect(labelsFor(["vouchers.view"])).toEqual([
       "Vouchers",
       "Invoices",
+      "Stock",
       "Reports",
       "Day Book",
       "Ledger statement",
@@ -103,7 +114,21 @@ describe("companyDestinations", () => {
       "Payables ageing",
       "Opening balances",
       "Invoice settings",
+      "Stock adjustments",
+      "Stock settings",
     ]);
+  });
+
+  it("offers items to accounts.view, stock to vouchers.view and a new stock adjustment to vouchers.create only", () => {
+    expect(labelsFor(["accounts.view"])).toEqual(["Accounts", "Parties", "Items"]);
+    expect(labelsFor(SYSTEM_ROLES["Data Entry"])).toContain("New stock adjustment");
+    expect(labelsFor(SYSTEM_ROLES.Auditor)).not.toContain("New stock adjustment");
+    const byLabel = new Map(companyDestinations(COMPANY, PERMISSIONS).map((d) => [d.label, d.href]));
+    expect(byLabel.get("Items")).toBe(`/companies/${COMPANY}/items`);
+    expect(byLabel.get("Stock")).toBe(`/companies/${COMPANY}/stock`);
+    expect(byLabel.get("Stock adjustments")).toBe(`/companies/${COMPANY}/stock/adjustments`);
+    expect(byLabel.get("New stock adjustment")).toBe(`/companies/${COMPANY}/stock/adjustments/new`);
+    expect(byLabel.get("Stock settings")).toBe(`/companies/${COMPANY}/stock/settings`);
   });
 
   it("shows the audit log only to audit.view and Roles only to roles.view", () => {

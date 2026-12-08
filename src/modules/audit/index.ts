@@ -82,7 +82,8 @@ async function loadRows(tx: Tx, f: AuditFilters, cursor: string | null, limit: n
              a.before, a.after, a.details,
              CASE
                WHEN a.entity_type IN ('vouchers', 'invoices') THEN a.entity_id
-               WHEN a.entity_type IN ('voucher_lines', 'invoice_lines') THEN coalesce(a.after, a.before) ->> 'voucher_id'
+               WHEN a.entity_type IN ('voucher_lines', 'invoice_lines', 'stock_adjustment_lines', 'stock_movements')
+                 THEN coalesce(a.after, a.before) ->> 'voucher_id'
                WHEN a.entity_type = 'voucher_reversals' THEN coalesce(a.after, a.before) ->> 'original_id'
              END AS voucher_ref
         FROM app.audit_log a
@@ -110,7 +111,8 @@ async function loadRows(tx: Tx, f: AuditFilters, cursor: string | null, limit: n
               FROM jsonb_each(p.details) e WHERE e.key NOT IN ('email', 'full_name', 'token_hash', 'jwt_ipad', 'jwt_opad')) AS details_img,
            v.number AS voucher_number, v.voucher_type,
            CASE WHEN (p.entity_type = 'vouchers' AND p.after ->> 'status' = 'posted') OR p.entity_type = 'voucher_reversals'
-                THEN (SELECT sum(l.debit)::text FROM app.voucher_lines l WHERE l.voucher_id = v.id)
+                THEN (SELECT sum(l.debit)::text FROM app.voucher_lines l WHERE l.voucher_id = v.id
+                      AND (l.line_kind = 'normal' OR v.voucher_type = 'stock_adjustment'))
            END AS voucher_total
       FROM page p
       LEFT JOIN app.users u ON u.id = p.actor_user_id

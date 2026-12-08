@@ -15,6 +15,7 @@ const LEDGER = "8d4d2c1e-5f64-4a39-9b43-0a3a8f0f1c11";
 const PARTY = "1b7a9a52-3d3b-4f0e-8d0e-4c8f1d8f6a22";
 const line = { description: "Widget", quantity: "3", rate: "33.33", ledgerId: LEDGER };
 const good = { id: "", kind: "sales", partyId: PARTY, date: "2026-06-15", lines: [line] };
+const ITEM = "3f0a6c1e-9d52-4b1a-8e57-2c7d41b0a9e3";
 
 const token = (input: unknown) => {
   const r = saveInvoiceSchema.safeParse(input);
@@ -39,7 +40,7 @@ describe("saveInvoiceSchema", () => {
       dueDate: null,
       partyReference: null,
       notes: "hello",
-      lines: [{ description: "Widget", quantity: "3", rate: "33.33", ledgerId: LEDGER }],
+      lines: [{ description: "Widget", quantity: "3", rate: "33.33", ledgerId: LEDGER, itemId: null }],
       idempotencyKey: null,
     });
     expect(token({ ...good, kind: "purchase", dueDate: "2026-06-15", partyReference: "R".repeat(60) })).toBe("OK");
@@ -84,6 +85,45 @@ describe("saveInvoiceSchema", () => {
   it("a number instead of a string is refused with the field's own token (never coerced)", () => {
     expect(token({ ...good, lines: [line, { ...line, quantity: 2 }] })).toBe("kg_invalid_quantity");
     expect(token({ ...good, lines: [{ ...line, rate: 10 }] })).toBe("kg_invalid_rate");
+  });
+
+  describe("item lines (Phase 3b)", () => {
+    const itemLine = { description: "Widget", quantity: "2", rate: "10.00", itemId: ITEM };
+
+    it("a sales item line keeps the income ledger the person chose, and needs it", () => {
+      expect(token({ ...good, lines: [{ ...itemLine, ledgerId: LEDGER }] })).toBe("OK");
+      expect(token({ ...good, lines: [itemLine] })).toBe("kg_invalid_invoice_lines");
+      expect(token({ ...good, lines: [{ ...itemLine, ledgerId: "" }] })).toBe("kg_invalid_invoice_lines");
+    });
+
+    it("a purchase item line needs no ledger (the database posts it to the Inventory ledger); a plain line still does", () => {
+      expect(token({ ...good, kind: "purchase", lines: [itemLine] })).toBe("OK");
+      expect(token({ ...good, kind: "purchase", lines: [{ ...itemLine, itemId: "" }] })).toBe(
+        "kg_invalid_invoice_lines",
+      );
+      expect(token({ ...good, kind: "purchase", lines: [itemLine, line] })).toBe("OK");
+    });
+
+    it("an item id that is not a UUID is refused with the not-found token, never passed on", () => {
+      expect(token({ ...good, lines: [{ ...itemLine, ledgerId: LEDGER, itemId: "nope" }] })).toBe("kg_not_found");
+      const parsed = saveInvoiceSchema.parse({ ...good, kind: "purchase", lines: [itemLine] });
+      expect(parsed.lines[0]).toEqual({
+        description: "Widget",
+        quantity: "2",
+        rate: "10.00",
+        ledgerId: null,
+        itemId: ITEM,
+      });
+    });
+
+    it("a quantity of an item line obeys the same exact line rules as any line", () => {
+      expect(token({ ...good, kind: "purchase", lines: [{ ...itemLine, quantity: "1.0001" }] })).toBe(
+        "kg_invalid_quantity",
+      );
+      expect(token({ ...good, kind: "purchase", lines: [{ ...itemLine, quantity: "0.5", rate: "33.33" }] })).toBe(
+        "kg_line_amount_inexact",
+      );
+    });
   });
 
   it("every token the schema can produce has a fixed user-facing message", () => {

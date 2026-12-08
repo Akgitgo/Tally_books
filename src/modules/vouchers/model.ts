@@ -16,8 +16,15 @@ export type VoucherType = (typeof VOUCHER_TYPES)[number];
 export const INVOICE_VOUCHER_TYPES = ["sales", "purchase"] as const;
 export type InvoiceVoucherType = (typeof INVOICE_VOUCHER_TYPES)[number];
 
-/** Every type a voucher READ can return: the four creatable ones plus the two invoice types. */
-export const DISPLAY_VOUCHER_TYPES = [...VOUCHER_TYPES, ...INVOICE_VOUCHER_TYPES] as const;
+/**
+ * The stock adjustment (Phase 3b, D-064): opening stock and count differences. It is a voucher too, created and edited ONLY
+ * through `app.save_stock_adjustment_draft` (module `@/modules/stock`).
+ */
+export const STOCK_VOUCHER_TYPES = ["stock_adjustment"] as const;
+export type StockVoucherType = (typeof STOCK_VOUCHER_TYPES)[number];
+
+/** Every type a voucher READ can return: the four creatable ones, the two invoice types and the stock adjustment. */
+export const DISPLAY_VOUCHER_TYPES = [...VOUCHER_TYPES, ...INVOICE_VOUCHER_TYPES, ...STOCK_VOUCHER_TYPES] as const;
 export type DisplayVoucherType = (typeof DISPLAY_VOUCHER_TYPES)[number];
 
 /** Labels for every displayable type (a `VoucherType` is also a `DisplayVoucherType`, so one table serves both). */
@@ -28,6 +35,7 @@ export const VOUCHER_TYPE_LABELS: Readonly<Record<DisplayVoucherType, string>> =
   journal: "Journal",
   sales: "Sales invoice",
   purchase: "Purchase bill",
+  stock_adjustment: "Stock adjustment",
 };
 
 export const VOUCHER_STATUSES = ["draft", "posted", "discarded"] as const;
@@ -48,7 +56,11 @@ export function isInvoiceVoucherType(value: unknown): value is InvoiceVoucherTyp
   return typeof value === "string" && (INVOICE_VOUCHER_TYPES as readonly string[]).includes(value);
 }
 
-/** Any type a stored voucher can have (the four plus the two invoice types). */
+export function isStockVoucherType(value: unknown): value is StockVoucherType {
+  return typeof value === "string" && (STOCK_VOUCHER_TYPES as readonly string[]).includes(value);
+}
+
+/** Any type a stored voucher can have (the four, the two invoice types and the stock adjustment). */
 export function isDisplayVoucherType(value: unknown): value is DisplayVoucherType {
   return typeof value === "string" && (DISPLAY_VOUCHER_TYPES as readonly string[]).includes(value);
 }

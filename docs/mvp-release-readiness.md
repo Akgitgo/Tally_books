@@ -4,6 +4,14 @@
 
 **Release decision (details in F): MVP functional — YES. MVP verified — NOT YET (two gates open). Production ready — NO.**
 
+## Update of 2026-12-08 (later): verified in CI, then the owner's directions D-061 to D-063
+
+- **MVP verified: YES.** The owner pushed `c241d84` and read a green GitHub run (#12: quality gate, secret scan, dependency audit); the `cross-spawn` advisory is fixed by the pin (D-057). **Production ready: still NO.**
+- **Built since (local commit `1ab1e7b`, not pushed):** administrator-created accounts with temporary passwords, mail and administrator alerts, e-mail sign-up and password reset (when the Auth server allows it), company policies with both options behind Settings (year-end close-to-reserves active), the audit trail to the CA's description, retention date. Evidence, gaps and the exact test counts: `prompts.md` log of 2026-12-08.
+- **New facts from the owner:** Vercel Pro and Supabase Pro are held; point-in-time backup is NOT approved until the very end (R-2); the privileged Auth key risk is accepted (R-1); the CA's relayed answers (India, 7 years from the audit report date for records and backups, audit trail content) are in D-063 and the register.
+- **Still blocks production:** SD-13 hosted read-only inspection (owner's go-ahead pending), SD-02, hosted Auth settings, hosted backups with a 7-year export and a tested restore, monitoring, DPDP, screen-reader and non-Edge tests, load tests, the CA's written sign-off and name in the register header, an SMTP provider chosen by the owner.
+- **Not CA-verified:** every second option behind Settings, the closing journal, stock (D-064) and GST (D-065) when they land. Nothing may be described as compliant.
+
 ## Update of 2026-12-02: what was built after the owner confirmed the CA register (D-058)
 
 Sections A to G below record the verification of 2026-12-01 and are kept as the baseline. Since then, on the owner's instruction to build the remainder, the following was built, tested and committed **locally (not pushed)**:

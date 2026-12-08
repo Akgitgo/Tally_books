@@ -210,6 +210,19 @@ export default async function VoucherPage({
         </Alert>
       ) : null}
 
+      {voucher.type === "stock_adjustment" && !voucher.reverses ? (
+        <Alert variant="info">
+          This is a stock adjustment.{" "}
+          <Link
+            className="font-medium underline underline-offset-4"
+            href={`/companies/${companyId}/stock/adjustments/${voucher.id}`}
+          >
+            Open it as a stock adjustment
+          </Link>{" "}
+          to see its items and quantities{voucher.status === "draft" ? ", or to edit it" : ""}.
+        </Alert>
+      ) : null}
+
       {form && isVoucherType(voucher.type) ? (
         <VoucherForm
           companyId={companyId}

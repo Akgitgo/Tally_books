@@ -22,13 +22,16 @@ import {
   INITIAL_INVOICE_STATE,
   INITIAL_ROWS,
   isBlankLine,
+  itemPatch,
   MAX_ROWS,
   MIN_ROWS,
+  needsNoLedger,
   padRows,
   prepareLines,
   signedRoundOff,
   type InvoiceActionState,
   type InvoiceLineState,
+  type ItemChoice,
   type LineProblemText,
   type PartyChoice,
 } from "./invoice-model";
@@ -74,6 +77,16 @@ export interface InvoiceFormProps {
   };
   parties: PartyChoice[];
   ledgers: LedgerChoice[];
+  /**
+   * The active items for the line item picker (Phase 3b, D-064; empty when the company has none). An item line of a
+   * purchase bill is posted to the Inventory ledger by the database, a sales line keeps its income ledger and gets the cost
+   * of goods sold added at posting. A line without an item behaves exactly as before.
+   */
+  items: ItemChoice[];
+  /** The company's Inventory ledger (a plain line may not use it); `null` until the stock ledgers are chosen. */
+  inventoryLedgerId: string | null;
+  stockLedgersChosen: boolean;
+  negativeStockAllowed: boolean;
   years: YearChoice[];
   /** The company's Round Off ledger; `null` until chosen. */
   roundOff: { id: string; name: string; active: boolean } | null;
@@ -83,7 +96,8 @@ export interface InvoiceFormProps {
   canPost: boolean;
 }
 
-type Cell = "party" | "date" | "dueDate" | "reference" | "notes" | "description" | "quantity" | "rate" | "ledger";
+type Cell =
+  "party" | "date" | "dueDate" | "reference" | "notes" | "item" | "description" | "quantity" | "rate" | "ledger";
 type Intent = "save" | "post";
 
 /** The key of the row a focused element belongs to. */
@@ -94,11 +108,11 @@ function rowOf(element: EventTarget | null): string | undefined {
 }
 
 /** The cell of a row that a failed check is about. */
-function cellToFix(line: InvoiceLineState): Cell {
+function cellToFix(line: InvoiceLineState, kind: InvoiceKind): Cell {
   if (line.description.trim() === "") return "description";
   if (line.quantity.trim() === "") return "quantity";
   if (line.rate.trim() === "") return "rate";
-  if (line.ledgerId === "") return "ledger";
+  if (line.ledgerId === "" && !needsNoLedger(line, kind)) return "ledger";
   return "quantity";
 }
 
@@ -111,6 +125,10 @@ export function InvoiceForm({
   initial,
   parties,
   ledgers,
+  items,
+  inventoryLedgerId,
+  stockLedgersChosen,
+  negativeStockAllowed,
   years,
   roundOff,
   roundOffGroups,
@@ -140,6 +158,9 @@ export function InvoiceForm({
   const [roundOffReady, setRoundOffReady] = useState(false);
 
   const totals = computeInvoiceTotals(lines);
+  // The Inventory ledger carries stock postings only: a plain line cannot use it (the database refuses it too).
+  const lineLedgers = inventoryLedgerId ? ledgers.filter((l) => l.id !== inventoryLedgerId) : ledgers;
+  const itemLineCount = lines.filter((l) => (l.itemId ?? "") !== "").length;
   const hint = yearHint(date, years);
   const needsRoundOff = !totals.preview.roundOff.isZero();
   const roundOffMissing = needsRoundOff && !roundOffReady && roundOff === null;
@@ -193,6 +214,13 @@ export function InvoiceForm({
     });
   }
 
+  /** An item was chosen on a line: its name and default rate fill what nobody typed yet; the person can still change both. */
+  function selectItem(key: string, itemId: string) {
+    touch();
+    const item = items.find((i) => i.id === itemId);
+    setLines((current) => current.map((l) => (l.key === key ? { ...l, ...itemPatch(l, item, kind) } : l)));
+  }
+
   function addRow(): string | null {
     if (lines.length >= MAX_ROWS) return null;
     const key = `line-${nextKey.current}`;
@@ -243,9 +271,14 @@ export function InvoiceForm({
       if (cell === "notes") return focusCell(lines[0]?.key ?? "", "description");
       return;
     }
+    if (cell === "item") return focusCell(key, "description");
     if (cell === "description") return focusCell(key, "quantity");
     if (cell === "quantity") return focusCell(key, "rate");
-    if (cell === "rate") return focusCell(key, "ledger");
+    if (cell === "rate") {
+      // A purchase line for an item has no ledger cell (the database posts it to Inventory): move on to the next row.
+      const hasLedgerCell = formRef.current?.querySelector(`[data-line="${key}"][data-cell="ledger"]`) != null;
+      return hasLedgerCell ? focusCell(key, "ledger") : goToNextRow(key);
+    }
     return goToNextRow(key);
   }
 
@@ -314,7 +347,7 @@ export function InvoiceForm({
   function send(which: Intent) {
     if (pending) return;
     const header = checkHeader();
-    const prepared = prepareLines(lines);
+    const prepared = prepareLines(lines, kind);
     if (header.length > 0 || prepared.problems.length > 0) {
       setHeaderProblems(header);
       setProblems(prepared.problems);
@@ -324,7 +357,7 @@ export function InvoiceForm({
         focusHeader(partyId === "" ? "party" : !/^\d{4}-\d{2}-\d{2}$/.test(date) ? "date" : "dueDate");
       } else {
         const bad = lines[(prepared.problems[0]?.row ?? 1) - 1];
-        if (bad) pendingFocus.current = { key: bad.key, cell: cellToFix(bad) };
+        if (bad) pendingFocus.current = { key: bad.key, cell: cellToFix(bad, kind) };
       }
       return;
     }
@@ -521,15 +554,20 @@ export function InvoiceForm({
 
         <InvoiceLinesGrid
           idPrefix={uid}
+          kind={kind}
           lines={lines}
-          ledgers={ledgers}
+          ledgers={lineLedgers}
+          items={items}
+          negativeStockAllowed={negativeStockAllowed}
           amounts={totals.amountByKey}
           showErrors={problems.length > 0}
           canRemove={lines.length > MIN_ROWS && !pending}
           onChange={updateLine}
           onLedger={selectLedger}
+          onItem={selectItem}
           onRemove={removeRow}
           onPicked={goToNextRow}
+          onItemPicked={(key) => focusCell(key, "quantity")}
         />
 
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-3 py-2 sm:px-4">
@@ -565,6 +603,15 @@ export function InvoiceForm({
               Open Financial years
             </Link>{" "}
             to create a year for this date or to re-open a locked one.
+          </p>
+        ) : null}
+        {state.token === "kg_stock_ledgers_required" || (itemLineCount > 0 && !stockLedgersChosen) ? (
+          <p className="text-sm">
+            <Link className="text-primary underline underline-offset-4" href={`/companies/${companyId}/stock/settings`}>
+              Open Stock settings
+            </Link>{" "}
+            to choose the Inventory, cost of goods sold and adjustment ledgers. Lines with an item cannot be posted
+            until they are chosen.
           </p>
         ) : null}
         {state.token === "kg_round_off_ledger_required" ? (

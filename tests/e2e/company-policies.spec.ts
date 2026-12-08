@@ -2,7 +2,7 @@
  * Company policies and the year-end alternative (D-061), end to end, production build, real Auth, real PostgreSQL.
  *   1. Settings > "Accounting policies": one radio group per two-option setting, each option with a plain explanation, a
  *      "Default" badge on the default, "Not verified by a Chartered Accountant" on every other option, "Not active yet" on
- *      the four settings nothing reads yet, the retention input with the CA's sentence; a Save per setting with a status
+ *      the two GST settings nothing reads yet, the retention input with the CA's sentence; a Save per setting with a status
  *      or an alert; a person without `company.update` sees the choices read-only.
  *   2. The year-end treatment "Close to reserves": the plain lock is gone, the year-end page shows the closing journal
  *      preview and a reserves ledger picker, ONE button posts the journal and locks the year, the journal is flagged
@@ -117,10 +117,13 @@ test.describe("company policies: the Settings panel", () => {
     }
     await expect(panel.getByText("Default", { exact: true })).toHaveCount(5);
     await expect(panel.getByText("Not verified by a Chartered Accountant")).toHaveCount(5);
-    // only the year-end treatment is active; the other four are recorded and say when they will take effect
-    await expect(panel.getByText("Not active yet: takes effect when stock is built")).toHaveCount(2);
+    // the year-end treatment and (since the stock phase, D-064) the two stock settings are active; the two GST settings are
+    // recorded and say when they will take effect
+    await expect(panel.getByText("Not active yet: takes effect when stock is built")).toHaveCount(0);
     await expect(panel.getByText("Not active yet: takes effect when GST is built")).toHaveCount(2);
-    await expect(panel.getByRole("group", { name: "Year-end treatment" }).getByText(/Not active yet/)).toHaveCount(0);
+    for (const active of ["Year-end treatment", "Stock valuation", "Negative stock"]) {
+      await expect(panel.getByRole("group", { name: active }).getByText(/Not active yet/)).toHaveCount(0);
+    }
     // the retention period and the CA's sentence
     await expect(panel.getByText(/kept for at least 7 years from the date the audit report is issued/)).toBeVisible();
     await expect(panel.getByLabel("Keep records for (years, 7 or more)")).toHaveValue("7");

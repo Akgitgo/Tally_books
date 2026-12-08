@@ -1,5 +1,5 @@
 import { KG_MESSAGES } from "@/lib/kg-errors";
-import { checkLine, formatInr, Money, previewTotals, type TotalsPreview } from "@/lib/money";
+import { checkLine, formatInr, Money, previewTotals, Quantity, type TotalsPreview } from "@/lib/money";
 import { MAX_INVOICE_LINES } from "@/components/invoices/invoice-pure";
 import type { FormState } from "../../_components/form-ui";
 
@@ -24,6 +24,54 @@ export interface InvoiceLineState {
   ledgerLabel: string;
   /** Bumped when the FORM (not the person) sets the ledger, so the ledger picker shows the new name. */
   ledgerSync?: number;
+  /** The item sold or bought on this line (Phase 3b, D-064); "" or absent = a plain line. */
+  itemId?: string;
+  /** Shown when `itemId` is not among the active items (an item deactivated after the draft was saved). */
+  itemLabel?: string;
+}
+
+/** An active item for the line's item picker (decimal STRINGS: quantities and rates are never numbers here). */
+export interface ItemChoice {
+  id: string;
+  name: string;
+  code: string | null;
+  unit: string;
+  /** The item's default rates; `null` = none set. */
+  saleRate: string | null;
+  purchaseRate: string | null;
+  /** The quantity on hand now ("12.500"). */
+  onHand: string;
+}
+
+/**
+ * What choosing an item does to a line: the item is set, and a description or a rate nobody typed yet is filled in with the
+ * item's name and its default rate for this kind of document (both stay editable). Nothing is ever overwritten.
+ */
+export function itemPatch(
+  line: InvoiceLineState,
+  item: ItemChoice | undefined,
+  kind: "sales" | "purchase",
+): Partial<InvoiceLineState> {
+  if (!item) return { itemId: "", itemLabel: "" };
+  const rate = kind === "sales" ? item.saleRate : item.purchaseRate;
+  return {
+    itemId: item.id,
+    itemLabel: item.name,
+    ...(line.description.trim() === "" ? { description: item.name } : {}),
+    ...(line.rate.trim() === "" && rate !== null ? { rate } : {}),
+  };
+}
+
+/** Is the typed quantity more than what is on hand ("12.500")? A hint beside a sales line; the database decides at posting. */
+export function exceedsOnHand(quantity: string, onHand: string): boolean {
+  const wanted = Quantity.tryParse(canonicalDecimal(quantity));
+  const have = Quantity.tryParse(onHand);
+  return wanted !== null && have !== null && wanted.gt(have);
+}
+
+/** A purchase line for an item is posted to the Inventory ledger by the database: it needs no ledger of its own. */
+export function needsNoLedger(line: InvoiceLineState, kind: "sales" | "purchase" | undefined): boolean {
+  return kind === "purchase" && (line.itemId ?? "") !== "";
 }
 
 export const INITIAL_ROWS = 3;
@@ -124,7 +172,7 @@ function rateValid(raw: string): boolean {
  * exact to the paisa (with the exact product, so the person can change the quantity or the rate). With `strict` (after a
  * failed save) what is merely missing is reported too: a description, a quantity, a rate or a ledger.
  */
-export function rowIssues(line: InvoiceLineState, strict: boolean): RowIssue[] {
+export function rowIssues(line: InvoiceLineState, strict: boolean, kind?: "sales" | "purchase"): RowIssue[] {
   if (isBlankLine(line)) return [];
   const issues: RowIssue[] = [];
   if (strict && line.description.trim() === "") {
@@ -151,7 +199,9 @@ export function rowIssues(line: InvoiceLineState, strict: boolean): RowIssue[] {
       }
     }
   }
-  if (strict && line.ledgerId === "") issues.push({ field: "ledger", message: "Choose a ledger from the list." });
+  if (strict && line.ledgerId === "" && !needsNoLedger(line, kind)) {
+    issues.push({ field: "ledger", message: "Choose a ledger from the list." });
+  }
   return issues;
 }
 
@@ -211,6 +261,8 @@ export interface WireInvoiceLine {
   quantity: string;
   rate: string;
   ledgerId: string;
+  /** Present only on an item line. */
+  itemId?: string;
 }
 
 export interface LineProblemText {
@@ -223,7 +275,10 @@ export interface LineProblemText {
  * Turns the grid into what is saved: blank rows are dropped, every other row must be complete and exact. Problems are
  * listed per row so the person can fix them before anything is sent. The database stays the authority.
  */
-export function prepareLines(lines: readonly InvoiceLineState[]): {
+export function prepareLines(
+  lines: readonly InvoiceLineState[],
+  kind?: "sales" | "purchase",
+): {
   lines: WireInvoiceLine[];
   problems: LineProblemText[];
 } {
@@ -232,7 +287,7 @@ export function prepareLines(lines: readonly InvoiceLineState[]): {
   lines.forEach((line, index) => {
     if (isBlankLine(line)) return;
     const row = index + 1;
-    const issues = rowIssues(line, true);
+    const issues = rowIssues(line, true, kind);
     if (issues.length > 0) {
       for (const issue of issues) problems.push({ row, message: `Line ${row}: ${issue.message}` });
       return;
@@ -241,7 +296,9 @@ export function prepareLines(lines: readonly InvoiceLineState[]): {
       description: line.description.trim(),
       quantity: canonicalDecimal(line.quantity),
       rate: canonicalDecimal(line.rate),
-      ledgerId: line.ledgerId,
+      // The database posts a purchase item line to the Inventory ledger: no ledger is sent for it.
+      ledgerId: needsNoLedger(line, kind) ? "" : line.ledgerId,
+      ...((line.itemId ?? "") !== "" ? { itemId: line.itemId } : {}),
     });
   });
   if (wire.length === 0 && problems.length === 0) problems.push({ row: 1, message: "Add at least one line." });
@@ -261,7 +318,15 @@ export const INITIAL_INVOICE_STATE: InvoiceActionState = { error: null };
 /** A saved line as the server returns it for editing. */
 export function lineFromSaved(
   key: string,
-  saved: { description: string; quantity: string; rate: string; ledgerId: string; ledgerName: string },
+  saved: {
+    description: string;
+    quantity: string;
+    rate: string;
+    ledgerId: string;
+    ledgerName: string;
+    itemId?: string | null;
+    itemName?: string | null;
+  },
 ): InvoiceLineState {
   return {
     key,
@@ -270,6 +335,7 @@ export function lineFromSaved(
     rate: saved.rate,
     ledgerId: saved.ledgerId,
     ledgerLabel: saved.ledgerName,
+    ...(saved.itemId ? { itemId: saved.itemId, itemLabel: saved.itemName ?? "Item" } : {}),
   };
 }
 

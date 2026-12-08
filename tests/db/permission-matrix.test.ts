@@ -60,6 +60,11 @@ interface Subject {
   draftVoucher: string;
   postedVoucher: string;
   draftInvoice: string;
+  /** An item with stock history rows (D-064), and the company's three stock ledgers (already chosen). */
+  item: string;
+  stockInventory: string;
+  stockCogs: string;
+  stockAdjustment: string;
 }
 
 /** Every write function with the permission it requires and a call that can only fail for lack of that permission. */
@@ -229,6 +234,35 @@ const WRITES: {
     call: async (x) => ["SELECT app.set_round_off_ledger($1)", [x.ledger]],
   },
   {
+    fn: "create_item",
+    permission: "accounts.manage",
+    call: async () => ["SELECT app.create_item('Matrix new item',NULL,'pcs',NULL,NULL)", []],
+  },
+  {
+    fn: "update_item",
+    permission: "accounts.manage",
+    call: async (x) => ["SELECT app.update_item($1,'Matrix renamed item',NULL,'pcs',NULL,NULL)", [x.item]],
+  },
+  {
+    fn: "set_item_active",
+    permission: "accounts.manage",
+    call: async (x) => ["SELECT app.set_item_active($1,true)", [x.item]],
+  },
+  {
+    // Choosing the stock ledgers needs company.update; the fixture's own ledgers are valid choices.
+    fn: "set_stock_ledgers",
+    permission: "company.update",
+    call: async (x) => ["SELECT app.set_stock_ledgers($1,$2,$3)", [x.stockInventory, x.stockCogs, x.stockAdjustment]],
+  },
+  {
+    fn: "save_stock_adjustment_draft",
+    permission: "vouchers.create",
+    call: async (x) => [
+      "SELECT app.save_stock_adjustment_draft(NULL,'2026-06-01',NULL,$1::jsonb,NULL)",
+      [JSON.stringify([{ item_id: x.item, direction: "in", quantity: "1", value: "10.00" }])],
+    ],
+  },
+  {
     // D-063: records the audit-report date of a LOCKED year (the fixture's lockedFy); needs fy.manage.
     fn: "set_audit_report_date",
     permission: "fy.manage",
@@ -344,6 +378,57 @@ async function build(s: Scenario, roleName: SystemRoleName): Promise<Subject & {
   );
   await s.c.query("INSERT INTO app.invoice_settings (company_id, round_off_ledger_id) VALUES ($1,$2)", [co, ledger2]);
   await s.c.query("INSERT INTO app.company_policies (company_id) VALUES ($1)", [co]);
+  // Stock (D-064): the three stock ledgers, one item with a position, a movement and a stock adjustment, so the reads have rows.
+  const costGroup = (
+    await s.c.query(
+      "INSERT INTO app.account_groups (company_id, name, nature) VALUES ($1,'Matrix cost group','expense') RETURNING id",
+      [co],
+    )
+  ).rows[0].id as string;
+  const stockLedger = async (name: string, g: string) =>
+    (
+      await s.c.query("INSERT INTO app.ledgers (company_id, group_id, name) VALUES ($1,$2,$3) RETURNING id", [
+        co,
+        g,
+        name,
+      ])
+    ).rows[0].id as string;
+  const stockInventory = await stockLedger("Matrix Inventory", group);
+  const stockCogs = await stockLedger("Matrix COGS", costGroup);
+  const stockAdjustment = await stockLedger("Matrix Stock Adjustment", costGroup);
+  await s.c.query(
+    "INSERT INTO app.stock_settings (company_id, inventory_ledger_id, cogs_ledger_id, adjustment_ledger_id) VALUES ($1,$2,$3,$4)",
+    [co, stockInventory, stockCogs, stockAdjustment],
+  );
+  const item = (
+    await s.c.query("INSERT INTO app.items (company_id, name, unit) VALUES ($1,'Matrix item','pcs') RETURNING id", [co])
+  ).rows[0].id as string;
+  await s.c.query('INSERT INTO app.stock_positions (company_id, item_id, qty, "value") VALUES ($1,$2,1,10.00)', [
+    co,
+    item,
+  ]);
+  const stockVoucher = (
+    await s.c.query(
+      "INSERT INTO app.vouchers (company_id, voucher_type, voucher_date) VALUES ($1,'purchase','2026-06-03') RETURNING id",
+      [co],
+    )
+  ).rows[0].id as string;
+  await s.c.query(
+    `INSERT INTO app.stock_movements (company_id, item_id, voucher_id, line_no, movement_date, movement_type, qty_in, value_in, posting_seq)
+     VALUES ($1,$2,$3,1,'2026-06-03','purchase',1,10.00,1)`,
+    [co, item, stockVoucher],
+  );
+  const adjustmentVoucher = (
+    await s.c.query(
+      "INSERT INTO app.vouchers (company_id, voucher_type, voucher_date) VALUES ($1,'stock_adjustment','2026-06-04') RETURNING id",
+      [co],
+    )
+  ).rows[0].id as string;
+  await s.c.query(
+    `INSERT INTO app.stock_adjustment_lines (voucher_id, line_no, company_id, item_id, direction, quantity, "value")
+     VALUES ($1,1,$2,$3,'in',1,10.00)`,
+    [adjustmentVoucher, co, item],
+  );
   await s.c.query(
     "INSERT INTO app.voucher_sequences (company_id, fy_id, voucher_type, last_number) VALUES ($1,$2,'journal',1)",
     [co, fy],
@@ -375,6 +460,10 @@ async function build(s: Scenario, roleName: SystemRoleName): Promise<Subject & {
     draftVoucher,
     postedVoucher,
     draftInvoice,
+    item,
+    stockInventory,
+    stockCogs,
+    stockAdjustment,
     subject: subject.id,
   };
 }
@@ -424,6 +513,15 @@ describe("every system role x every protected read: visible exactly when the rol
       what: "company policies",
       permission: "company.view",
       sql: "SELECT count(*)::int AS n FROM app.company_policies",
+    },
+    { what: "items", permission: "accounts.view", sql: "SELECT count(*)::int AS n FROM app.items" },
+    { what: "stock settings", permission: "vouchers.view", sql: "SELECT count(*)::int AS n FROM app.stock_settings" },
+    { what: "stock positions", permission: "vouchers.view", sql: "SELECT count(*)::int AS n FROM app.stock_positions" },
+    { what: "stock movements", permission: "vouchers.view", sql: "SELECT count(*)::int AS n FROM app.stock_movements" },
+    {
+      what: "stock adjustment lines",
+      permission: "vouchers.view",
+      sql: "SELECT count(*)::int AS n FROM app.stock_adjustment_lines",
     },
     {
       what: "other members' rows",

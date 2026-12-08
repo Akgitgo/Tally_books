@@ -1,5 +1,6 @@
 export { Money, type MoneyParseResult } from "./money";
 export { MoneyError, type MoneyErrorCode } from "./errors";
+export { Quantity, QuantityError, unitCost, type QuantityErrorCode } from "./quantity";
 export { formatInr, type FormatInrOptions } from "./format";
 export { roundInvoiceTotal, type InvoiceRounding } from "./invoice-rounding";
 export {

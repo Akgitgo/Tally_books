@@ -9,7 +9,7 @@ describe("visibleNav", () => {
   it("offers everything to a holder of every permission, grouped in display order", () => {
     expect(visibleNav(PERMISSIONS).map((g) => [g.label, g.items.map((i) => i.label)])).toEqual([
       [null, ["Dashboard"]],
-      ["Daily work", ["Vouchers", "Invoices", "Parties"]],
+      ["Daily work", ["Vouchers", "Invoices", "Parties", "Items", "Stock"]],
       ["Books", ["Accounts", "Reports"]],
       ["Company", ["Financial years", "Members", "Roles", "Audit log", "Settings"]],
     ]);
@@ -27,6 +27,8 @@ describe("visibleNav", () => {
       "Vouchers",
       "Invoices",
       "Parties",
+      "Items",
+      "Stock",
       "Accounts",
       "Reports",
       "Financial years",
@@ -43,7 +45,7 @@ describe("visibleNav", () => {
   });
 
   it("accepts the permissions as any iterable (a Set from the server)", () => {
-    expect(labels(new Set(["vouchers.view"]))).toEqual(["Vouchers", "Invoices", "Reports"]);
+    expect(labels(new Set(["vouchers.view"]))).toEqual(["Vouchers", "Invoices", "Stock", "Reports"]);
   });
 });
 
@@ -61,6 +63,8 @@ describe("isNavItemActive", () => {
     expect(isNavItemActive(`${base}/invoices/new`, base, "/invoices")).toBe(true);
     expect(isNavItemActive(`${base}/invoices/settings`, base, "/invoices")).toBe(true);
     expect(isNavItemActive(`${base}/parties/xyz`, base, "/parties")).toBe(true);
+    expect(isNavItemActive(`${base}/items/xyz`, base, "/items")).toBe(true);
+    expect(isNavItemActive(`${base}/stock/adjustments/new`, base, "/stock")).toBe(true);
     expect(isNavItemActive(`${base}/reports-archive`, base, "/reports")).toBe(false);
     expect(isNavItemActive(`${base}/settings`, base, "/members")).toBe(false);
   });

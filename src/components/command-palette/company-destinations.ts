@@ -86,6 +86,22 @@ const ENTRIES: readonly Entry[] = [
     keywords: ["sales invoice", "purchase bill", "bills", "billing", "customer", "supplier", "debtors", "creditors"],
   },
   {
+    slug: "items",
+    path: "/items",
+    label: "Items",
+    group: "Company",
+    needs: "accounts.view",
+    keywords: ["products", "goods", "inventory", "stock items", "sku", "unit", "item master"],
+  },
+  {
+    slug: "stock",
+    path: "/stock",
+    label: "Stock",
+    group: "Company",
+    needs: "vouchers.view",
+    keywords: ["inventory", "stock summary", "stock on hand", "quantity", "valuation", "closing stock"],
+  },
+  {
     slug: "reports",
     path: "/reports",
     label: "Reports",
@@ -228,6 +244,30 @@ const ENTRIES: readonly Entry[] = [
     group: "Invoice",
     needs: "vouchers.view",
     keywords: ["round off", "rounding", "numbering", "invoice number", "prefix"],
+  },
+  {
+    slug: "stock-adjustments",
+    path: "/stock/adjustments",
+    label: "Stock adjustments",
+    group: "Stock",
+    needs: "vouchers.view",
+    keywords: ["opening stock", "stock correction", "write off", "damaged", "count", "physical stock", "inventory"],
+  },
+  {
+    slug: "new-stock-adjustment",
+    path: "/stock/adjustments/new",
+    label: "New stock adjustment",
+    group: "Stock",
+    needs: "vouchers.create",
+    keywords: ["opening stock", "add stock", "remove stock", "stock count", "write off", "inventory"],
+  },
+  {
+    slug: "stock-settings",
+    path: "/stock/settings",
+    label: "Stock settings",
+    group: "Stock",
+    needs: "vouchers.view",
+    keywords: ["valuation", "weighted average", "fifo", "negative stock", "inventory ledger", "cost of goods sold"],
   },
 ];
 

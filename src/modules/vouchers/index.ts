@@ -35,6 +35,7 @@ export {
   INVOICE_VOUCHER_TYPES,
   isDisplayVoucherType,
   isInvoiceVoucherType,
+  isStockVoucherType,
   isVoucherNotice,
   isVoucherStatus,
   isVoucherType,
@@ -42,6 +43,7 @@ export {
   numberLabel,
   readableDate,
   readableDateTime,
+  STOCK_VOUCHER_TYPES,
   todayInIndia,
   TYPE_GUIDANCE,
   VOUCHER_NOTICES,
@@ -52,6 +54,7 @@ export {
   type DisplayVoucherType,
   type InvoiceVoucherType,
   type NumberFormat,
+  type StockVoucherType,
   type VoucherNotice,
   type VoucherStatus,
   type VoucherType,
@@ -202,7 +205,8 @@ export async function getVoucherList(
       WITH picked AS (
         SELECT v.id, v.voucher_type, v.status, v.number, v.voucher_date, v.created_at, v.narration,
                v.replaces_voucher_id, v.is_year_end_closing,
-               coalesce((SELECT sum(l.debit) FROM app.voucher_lines l WHERE l.company_id = v.company_id AND l.voucher_id = v.id), 0.00) AS total,
+               coalesce((SELECT sum(l.debit) FROM app.voucher_lines l WHERE l.company_id = v.company_id AND l.voucher_id = v.id
+                           AND (l.line_kind = 'normal' OR v.voucher_type = 'stock_adjustment')), 0.00) AS total,
                nullif(substring(v.number from '[0-9]+$'), '')::numeric AS number_seq
           FROM app.vouchers v
          WHERE v.company_id = app.current_company_id()
@@ -286,6 +290,8 @@ export interface VoucherLine {
   debit: string;
   credit: string;
   narration: string | null;
+  /** `stock_cost` = a SYSTEM line written at posting (cost of goods sold against Inventory, D-064); never typed by a person. */
+  kind: "normal" | "stock_cost";
 }
 
 export interface VoucherDetail {
@@ -375,10 +381,11 @@ export async function getVoucher(
         debit: string;
         credit: string;
         narration: string | null;
+        line_kind: string;
       }[]
     >`
       SELECT l.line_no::int AS line_no, l.ledger_id::text AS ledger_id, g.name AS ledger_name, g.is_active AS ledger_active,
-             l.debit::numeric(18,2)::text AS debit, l.credit::numeric(18,2)::text AS credit, l.narration
+             l.debit::numeric(18,2)::text AS debit, l.credit::numeric(18,2)::text AS credit, l.narration, l.line_kind
         FROM app.voucher_lines l
         LEFT JOIN app.ledgers g ON g.company_id = l.company_id AND g.id = l.ledger_id
        WHERE l.voucher_id = ${voucherId}::uuid AND l.company_id = app.current_company_id()
@@ -392,6 +399,7 @@ export async function getVoucher(
       debit: l.debit,
       credit: l.credit,
       narration: l.narration,
+      kind: l.line_kind === "stock_cost" ? "stock_cost" : "normal",
     }));
 
     const reverses = ref(row.reverses_id, row.reverses_number);

@@ -47,17 +47,24 @@ export interface PoliciesView {
    * financial year is locked or any year-end closing journal exists, so two treatments are never mixed.
    */
   yearEndLock: "year_locked" | "closing_exists" | null;
+  /**
+   * `true` once a posted stock movement exists: the stock valuation method and the negative-stock choice are then refused by
+   * the database (`kg_policy_locked`, D-064), so one item's cost is never worked out two ways. Read under the caller's row
+   * access, so a person who cannot see stock sees `false` here; the database refusal does not depend on this flag.
+   */
+  stockLock: boolean;
 }
 
 /** The company's policies (needs `company.view`); `null` = not found / not allowed (SD-12). */
 export async function getCompanyPolicies(user: VerifiedUser, companyIdHint: string): Promise<PoliciesView | null> {
   return readInCompany(user, companyIdHint, "company.view", async ({ tx, permissions }) => {
     const policies = await loadCompanyPolicies(tx);
-    const [state] = await tx.$queryRaw<{ closingExists: boolean; yearLocked: boolean }[]>`
+    const [state] = await tx.$queryRaw<{ closingExists: boolean; yearLocked: boolean; stockMoved: boolean }[]>`
       SELECT EXISTS (SELECT 1 FROM app.vouchers WHERE company_id = app.current_company_id() AND is_year_end_closing) AS "closingExists",
-             EXISTS (SELECT 1 FROM app.financial_years WHERE company_id = app.current_company_id() AND status = 'locked') AS "yearLocked"`;
+             EXISTS (SELECT 1 FROM app.financial_years WHERE company_id = app.current_company_id() AND status = 'locked') AS "yearLocked",
+             EXISTS (SELECT 1 FROM app.stock_movements WHERE company_id = app.current_company_id()) AS "stockMoved"`;
     const yearEndLock = state?.closingExists ? "closing_exists" : state?.yearLocked ? "year_locked" : null;
-    return { policies, canEdit: permissions.has("company.update"), yearEndLock };
+    return { policies, canEdit: permissions.has("company.update"), yearEndLock, stockLock: state?.stockMoved === true };
   });
 }
 

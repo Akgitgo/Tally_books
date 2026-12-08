@@ -369,7 +369,8 @@ async function loadRecentVouchers(tx: Tx): Promise<RecentVoucher[]> {
   >`
     SELECT v.id::text AS id, v.voucher_type AS type, v.status, v.number, v.voucher_date::text AS date, v.narration,
            coalesce((SELECT sum(l.debit) FROM app.voucher_lines l
-                      WHERE l.company_id = v.company_id AND l.voucher_id = v.id), 0)::numeric(18,2)::text AS total,
+                      WHERE l.company_id = v.company_id AND l.voucher_id = v.id
+                        AND (l.line_kind = 'normal' OR v.voucher_type = 'stock_adjustment')), 0)::numeric(18,2)::text AS total,
            EXISTS (SELECT 1 FROM app.voucher_reversals r
                     WHERE r.company_id = v.company_id AND r.original_id = v.id) AS reversed,
            EXISTS (SELECT 1 FROM app.voucher_reversals r

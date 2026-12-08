@@ -18,6 +18,8 @@ interface Entry {
   col: "company_id" | "id";
   /** Rows an Owner of the company sees with NO company context (user-scoped policies only). */
   userScopedRows: number;
+  /** An internal table the application role has no SELECT grant on at all (D-064: FIFO layers, the stock posting counter). */
+  noRead?: boolean;
   seed(s: Scenario, company: string, owner: string): Promise<void>;
 }
 
@@ -51,6 +53,37 @@ async function seedInvoice(s: Scenario, co: string, label: string, withLine: boo
       [v, co, l],
     );
   }
+}
+
+/** One item for a company (written as the superuser, triggers off). */
+async function seedItem(s: Scenario, co: string, name: string): Promise<string> {
+  return (
+    await s.c.query("INSERT INTO app.items (company_id, name, unit) VALUES ($1,$2,'pcs') RETURNING id", [co, name])
+  ).rows[0].id as string;
+}
+
+/** A purchase-type voucher with one stock movement of one item, for the stock tables. */
+async function seedMovement(
+  s: Scenario,
+  co: string,
+  label: string,
+  seq: number,
+): Promise<{ item: string; movement: string }> {
+  const item = await seedItem(s, co, `${label} item`);
+  const v = (
+    await s.c.query(
+      "INSERT INTO app.vouchers (company_id, voucher_type, voucher_date) VALUES ($1,'purchase','2026-06-06') RETURNING id",
+      [co],
+    )
+  ).rows[0].id as string;
+  const movement = (
+    await s.c.query(
+      `INSERT INTO app.stock_movements (company_id, item_id, voucher_id, line_no, movement_date, movement_type, qty_in, value_in, posting_seq)
+       VALUES ($1,$2,$3,1,'2026-06-06','purchase',1,10.00,$4) RETURNING id`,
+      [co, item, v, seq],
+    )
+  ).rows[0].id as string;
+  return { item, movement };
 }
 
 const TENANT_TABLES: Record<string, Entry> = {
@@ -228,6 +261,104 @@ const TENANT_TABLES: Record<string, Entry> = {
       await s.c.query("INSERT INTO app.company_policies (company_id) VALUES ($1)", [co]);
     },
   },
+  items: {
+    col: "company_id",
+    userScopedRows: 0,
+    seed: async (s, co) => {
+      await s.admin();
+      await seedItem(s, co, "Matrix item");
+    },
+  },
+  stock_settings: {
+    col: "company_id",
+    userScopedRows: 0,
+    seed: async (s, co) => {
+      await s.admin();
+      const g = (
+        await s.c.query(
+          "INSERT INTO app.account_groups (company_id, name, nature) VALUES ($1,'Matrix stock group','asset') RETURNING id",
+          [co],
+        )
+      ).rows[0].id as string;
+      const ledger = async (name: string) =>
+        (
+          await s.c.query("INSERT INTO app.ledgers (company_id, group_id, name) VALUES ($1,$2,$3) RETURNING id", [
+            co,
+            g,
+            name,
+          ])
+        ).rows[0].id as string;
+      const [inventory, cogs, adjustment] = [
+        await ledger("Matrix Inventory"),
+        await ledger("Matrix COGS"),
+        await ledger("Matrix Adjustment"),
+      ];
+      await s.c.query(
+        "INSERT INTO app.stock_settings (company_id, inventory_ledger_id, cogs_ledger_id, adjustment_ledger_id) VALUES ($1,$2,$3,$4)",
+        [co, inventory, cogs, adjustment],
+      );
+    },
+  },
+  stock_sequences: {
+    col: "company_id",
+    userScopedRows: 0,
+    noRead: true,
+    seed: async (s, co) => {
+      await s.admin();
+      await s.c.query("INSERT INTO app.stock_sequences (company_id, last_seq) VALUES ($1,1)", [co]);
+    },
+  },
+  stock_positions: {
+    col: "company_id",
+    userScopedRows: 0,
+    seed: async (s, co) => {
+      await s.admin();
+      const item = await seedItem(s, co, "Matrix position item");
+      await s.c.query('INSERT INTO app.stock_positions (company_id, item_id, qty, "value") VALUES ($1,$2,1,10.00)', [
+        co,
+        item,
+      ]);
+    },
+  },
+  stock_movements: {
+    col: "company_id",
+    userScopedRows: 0,
+    seed: async (s, co) => {
+      await s.admin();
+      await seedMovement(s, co, "Matrix movement", 1);
+    },
+  },
+  stock_layers: {
+    col: "company_id",
+    userScopedRows: 0,
+    noRead: true,
+    seed: async (s, co) => {
+      await s.admin();
+      const { item, movement } = await seedMovement(s, co, "Matrix layer", 2);
+      await s.c.query(
+        "INSERT INTO app.stock_layers (company_id, item_id, source_movement_id, seq, qty_in, qty_remaining, value_remaining) VALUES ($1,$2,$3,1,1,1,10.00)",
+        [co, item, movement],
+      );
+    },
+  },
+  stock_adjustment_lines: {
+    col: "company_id",
+    userScopedRows: 0,
+    seed: async (s, co) => {
+      await s.admin();
+      const item = await seedItem(s, co, "Matrix adjustment item");
+      const v = (
+        await s.c.query(
+          "INSERT INTO app.vouchers (company_id, voucher_type, voucher_date) VALUES ($1,'stock_adjustment','2026-06-07') RETURNING id",
+          [co],
+        )
+      ).rows[0].id as string;
+      await s.c.query(
+        "INSERT INTO app.stock_adjustment_lines (voucher_id, line_no, company_id, item_id, direction, quantity, \"value\") VALUES ($1,1,$2,$3,'in',1,10.00)",
+        [v, co, item],
+      );
+    },
+  },
   invitations: {
     col: "company_id",
     userScopedRows: 0,
@@ -286,7 +417,20 @@ const count = async (s: Scenario, table: string, col: string, company: string): 
   (await s.q<{ n: number }>(`SELECT count(*)::int AS n FROM app.${table} WHERE ${col} = $1`, [company]))[0]!.n;
 
 describe.each(Object.entries(TENANT_TABLES))("isolation of app.%s", (table, entry) => {
-  it("a member of X sees X and never Y (all the rows of X; none of Y)", async () => {
+  if (entry.noRead) {
+    it("the application role has no grant to read it at all: every read is refused, in every context (internal table)", async () => {
+      await scenario(async (s) => {
+        const w = await world(s);
+        await s.as(w.ownerX.id, w.x);
+        expect(await s.kg(`SELECT count(*) FROM app.${table}`)).toBe("42501");
+        await s.as(w.ownerY.id, w.x);
+        expect(await s.kg(`SELECT count(*) FROM app.${table}`)).toBe("42501");
+        await s.as(undefined);
+        expect(await s.kg(`SELECT count(*) FROM app.${table}`)).toBe("42501");
+      });
+    });
+  }
+  it.skipIf(entry.noRead)("a member of X sees X and never Y (all the rows of X; none of Y)", async () => {
     await scenario(async (s) => {
       const w = await world(s);
       await s.as(w.ownerX.id, w.x);
@@ -300,29 +444,35 @@ describe.each(Object.entries(TENANT_TABLES))("isolation of app.%s", (table, entr
     });
   });
 
-  it("a member of Y with a FORGED context for X sees nothing of X; a signed-in non-member with context X sees nothing", async () => {
-    await scenario(async (s) => {
-      const w = await world(s);
-      await s.as(w.ownerY.id, w.x);
-      expect(await count(s, table, entry.col, w.x)).toBe(0);
-      await s.as(w.plain.id, w.x);
-      expect(await count(s, table, entry.col, w.x)).toBe(0);
-      expect(await count(s, table, entry.col, w.y)).toBe(0);
-    });
-  });
+  it.skipIf(entry.noRead)(
+    "a member of Y with a FORGED context for X sees nothing of X; a signed-in non-member with context X sees nothing",
+    async () => {
+      await scenario(async (s) => {
+        const w = await world(s);
+        await s.as(w.ownerY.id, w.x);
+        expect(await count(s, table, entry.col, w.x)).toBe(0);
+        await s.as(w.plain.id, w.x);
+        expect(await count(s, table, entry.col, w.x)).toBe(0);
+        expect(await count(s, table, entry.col, w.y)).toBe(0);
+      });
+    },
+  );
 
-  it("without a company context only the user-scoped rows (if any) are visible; without a user nothing is", async () => {
-    await scenario(async (s) => {
-      const w = await world(s);
-      await s.as(w.ownerX.id);
-      expect(await count(s, table, entry.col, w.x)).toBe(entry.userScopedRows);
-      expect(await count(s, table, entry.col, w.y)).toBe(0);
-      await s.as(undefined, w.x);
-      expect(await count(s, table, entry.col, w.x)).toBe(0);
-      await s.as(undefined);
-      expect(await count(s, table, entry.col, w.x)).toBe(0);
-    });
-  });
+  it.skipIf(entry.noRead)(
+    "without a company context only the user-scoped rows (if any) are visible; without a user nothing is",
+    async () => {
+      await scenario(async (s) => {
+        const w = await world(s);
+        await s.as(w.ownerX.id);
+        expect(await count(s, table, entry.col, w.x)).toBe(entry.userScopedRows);
+        expect(await count(s, table, entry.col, w.y)).toBe(0);
+        await s.as(undefined, w.x);
+        expect(await count(s, table, entry.col, w.x)).toBe(0);
+        await s.as(undefined);
+        expect(await count(s, table, entry.col, w.x)).toBe(0);
+      });
+    },
+  );
 
   it("no direct write of any kind (INSERT, UPDATE, DELETE, TRUNCATE) is possible, even for an Owner in the right company", async () => {
     await scenario(async (s) => {

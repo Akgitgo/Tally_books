@@ -743,3 +743,126 @@ describe("describeEvent puts it together", () => {
     for (const over of weird) expect(() => describeEvent(rec(over))).not.toThrow();
   });
 });
+
+describe("items and stock (D-064)", () => {
+  it("lists the stock records as filters", () => {
+    for (const entity of ["items", "stock_settings", "stock_movements", "stock_adjustment_lines"]) {
+      expect(ENTITY_FILTERS).toContain(entity);
+    }
+    expect(entityLabel("stock_movements")).toBe("Stock movements");
+  });
+
+  it("says what happened to an item, in words", () => {
+    expect(sentenceOf(rec({ entityType: "items", after: { name: "Steel rod 10mm" } }))).toBe(
+      "Created item Steel rod 10mm",
+    );
+    expect(
+      sentenceOf(
+        rec({
+          entityType: "items",
+          action: "update",
+          before: { name: "Steel rod", is_active: true },
+          after: { name: "Steel rod", is_active: false },
+        }),
+      ),
+    ).toBe("Deactivated item Steel rod");
+    expect(
+      sentenceOf(
+        rec({
+          entityType: "items",
+          action: "update",
+          before: { name: "A", unit: "kg" },
+          after: { name: "B", unit: "kg" },
+        }),
+      ),
+    ).toBe("Changed item B");
+    expect(sentenceOf(rec({ entityType: "items", action: "delete", before: { name: "Gone" } }))).toBe(
+      "Deleted item Gone",
+    );
+  });
+
+  it("describes the stock ledger settings", () => {
+    expect(sentenceOf(rec({ entityType: "stock_settings" }))).toMatch(/^Chose the Inventory/);
+    expect(sentenceOf(rec({ entityType: "stock_settings", action: "update" }))).toBe(
+      "Changed the stock ledger settings",
+    );
+  });
+
+  it("describes a movement and a stock adjustment line by the voucher they belong to", () => {
+    const base = { voucherNumber: "7", voucherType: "stock_adjustment" };
+    expect(
+      sentenceOf(
+        rec({
+          ...base,
+          entityType: "stock_movements",
+          after: { movement_type: "adjustment", qty_in: "10.000", qty_out: "0.000" },
+        }),
+      ),
+    ).toBe("Recorded stock moving in for stock adjustment 7");
+    expect(
+      sentenceOf(
+        rec({
+          voucherNumber: "INV-3",
+          voucherType: "sales",
+          entityType: "stock_movements",
+          after: { movement_type: "sale", qty_in: "0.000", qty_out: "15.000" },
+        }),
+      ),
+    ).toBe("Recorded stock moving out for sales invoice INV-3");
+    expect(
+      sentenceOf(
+        rec({ ...base, entityType: "stock_movements", after: { movement_type: "reversal", qty_out: "5.000" } }),
+      ),
+    ).toBe("Put stock back at its recorded cost for stock adjustment 7");
+    expect(sentenceOf(rec({ ...base, entityType: "stock_adjustment_lines", after: { direction: "in" } }))).toBe(
+      "Added a line to stock adjustment 7",
+    );
+    expect(
+      sentenceOf(
+        rec({ voucherType: "stock_adjustment", entityType: "stock_adjustment_lines", after: { direction: "out" } }),
+      ),
+    ).toBe("Added a line to a draft stock adjustment");
+  });
+
+  it("names the voucher type in voucher sentences", () => {
+    expect(sentenceOf(rec({ entityType: "vouchers", after: { voucher_type: "stock_adjustment" } }))).toBe(
+      "Created draft stock adjustment",
+    );
+    expect(
+      sentenceOf(
+        rec({
+          entityType: "vouchers",
+          action: "update",
+          before: { voucher_type: "stock_adjustment", status: "draft", number: null },
+          after: { voucher_type: "stock_adjustment", status: "posted", number: "3" },
+        }),
+      ),
+    ).toBe("Posted stock adjustment 3");
+  });
+
+  it("carries the value of a movement or an adjustment line as its amount, as a decimal string", () => {
+    expect(
+      extractAmount(rec({ entityType: "stock_movements", after: { value_in: "1000.00", value_out: "0.00" } })),
+    ).toBe("1000.00");
+    expect(
+      extractAmount(rec({ entityType: "stock_movements", after: { value_in: "0.00", value_out: "1650.00" } })),
+    ).toBe("1650.00");
+    expect(extractAmount(rec({ entityType: "stock_adjustment_lines", after: { value: "250.50" } }))).toBe("250.50");
+    expect(extractAmount(rec({ entityType: "stock_adjustment_lines", after: { value: null } }))).toBeNull();
+    expect(
+      extractAmount(rec({ entityType: "stock_movements", after: { value_in: "0.00", value_out: "0.00" } })),
+    ).toBeNull();
+  });
+
+  it("labels the stock fields, shows money as money and hides the posting counter", () => {
+    expect(fieldLabel("items", "name")).toBe("Item name");
+    expect(fieldLabel("items", "sale_rate")).toBe("Sale rate");
+    expect(fieldLabel("stock_movements", "qty_out")).toBe("Quantity out");
+    expect(formatValue("value_out", "1650.00")).toBe("1,650.00");
+    expect(formatValue("sale_rate", "125.5")).toBe("125.50");
+    const keys = fieldChanges(
+      rec({ entityType: "stock_movements", after: { posting_seq: 12, qty_in: "10.000", movement_date: "2026-12-01" } }),
+    ).map((c) => c.key);
+    expect(keys).toEqual(["movement_date", "qty_in"]);
+  });
+});

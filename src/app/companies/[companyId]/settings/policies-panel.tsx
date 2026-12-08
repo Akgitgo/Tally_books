@@ -18,6 +18,9 @@ const LOCKED_REASONS: Record<NonNullable<PoliciesView["yearEndLock"]>, string> =
     "The year-end treatment cannot be changed any more because a year-end closing journal exists in these books (even if it was later reversed). Two treatments are never mixed in the same books.",
 };
 
+const STOCK_LOCKED_REASON =
+  "This cannot be changed any more because stock has been posted. One item's cost is never worked out two ways in the same books.";
+
 function propsFor(def: ChoicePolicyDefinition, current: string): PolicyChoiceProps {
   return {
     policyKey: def.key,
@@ -58,18 +61,24 @@ function ChoiceReadOnly({ policy }: { policy: PolicyChoiceProps }) {
 }
 
 /**
- * The "Accounting policies" panel body (D-061): one block per setting, each saved on its own. Only the year-end
- * treatment is active today; the other four are recorded and audited and nothing reads them yet (their badge says so).
- * Someone without `company.update` sees the choices read-only. Hiding or disabling controls is convenience: the database
- * function re-checks the permission and refuses a change of the year-end treatment once a year is locked.
+ * The "Accounting policies" panel body (D-061): one block per setting, each saved on its own. The year-end treatment and
+ * (Phase 3b, D-064) the stock valuation method and the negative-stock choice are active; the tax rounding and the GST scope
+ * are recorded and audited and nothing reads them yet (their badge says so). Someone without `company.update` sees the
+ * choices read-only. Hiding or disabling controls is convenience: the database function re-checks the permission and
+ * refuses a change of the year-end treatment once a year is locked, and of the two stock settings once stock is posted.
  */
 export function PoliciesPanelBody({ companyId, view }: { companyId: string; view: PoliciesView }) {
-  const { policies, canEdit, yearEndLock } = view;
+  const { policies, canEdit, yearEndLock, stockLock } = view;
   return (
     <div className="divide-y">
       {CHOICE_POLICIES.map((def) => {
         const policy = propsFor(def, choiceValue(policies, def.key));
-        const lockedReason = def.key === "year_end_treatment" && yearEndLock ? LOCKED_REASONS[yearEndLock] : null;
+        const lockedReason =
+          def.key === "year_end_treatment" && yearEndLock
+            ? LOCKED_REASONS[yearEndLock]
+            : (def.key === "stock_valuation" || def.key === "negative_stock") && stockLock
+              ? STOCK_LOCKED_REASON
+              : null;
         return (
           <div key={def.key} className="p-5">
             {canEdit ? (

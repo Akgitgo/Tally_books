@@ -226,6 +226,13 @@ export async function createFixture(): Promise<Fixture> {
       );
       await c.query("DELETE FROM app.invitations WHERE company_id = ANY($1::uuid[])", [companies]);
       for (const table of [
+        "stock_layers",
+        "stock_positions",
+        "stock_movements",
+        "stock_sequences",
+        "stock_adjustment_lines",
+        "stock_settings",
+        "items",
         "company_policies",
         "invoice_lines",
         "invoices",

@@ -254,6 +254,10 @@ describe("a sales invoice from draft to paid", () => {
         ledgerId: incomeLedger,
         ledgerName: "Sales",
         ledgerActive: true,
+        // D-064: a line without an item carries empty item fields.
+        itemId: null,
+        itemName: null,
+        itemUnit: null,
       },
       {
         lineNo: 2,
@@ -264,6 +268,9 @@ describe("a sales invoice from draft to paid", () => {
         ledgerId: incomeLedger,
         ledgerName: "Sales",
         ledgerActive: true,
+        itemId: null,
+        itemName: null,
+        itemUnit: null,
       },
     ]);
     expect(invoice.postings.map((p) => [p.ledgerName, p.debit, p.credit])).toEqual([
