@@ -40,7 +40,18 @@ describe("saveInvoiceSchema", () => {
       dueDate: null,
       partyReference: null,
       notes: "hello",
-      lines: [{ description: "Widget", quantity: "3", rate: "33.33", ledgerId: LEDGER, itemId: null }],
+      placeOfSupply: null,
+      lines: [
+        {
+          description: "Widget",
+          quantity: "3",
+          rate: "33.33",
+          ledgerId: LEDGER,
+          itemId: null,
+          taxRateId: null,
+          hsnSac: null,
+        },
+      ],
       idempotencyKey: null,
     });
     expect(token({ ...good, kind: "purchase", dueDate: "2026-06-15", partyReference: "R".repeat(60) })).toBe("OK");
@@ -113,6 +124,8 @@ describe("saveInvoiceSchema", () => {
         rate: "10.00",
         ledgerId: null,
         itemId: ITEM,
+        taxRateId: null,
+        hsnSac: null,
       });
     });
 
@@ -141,9 +154,63 @@ describe("saveInvoiceSchema", () => {
       "kg_line_amount_inexact",
       "kg_line_amount_zero",
       "kg_invalid_amount",
+      "kg_invalid_hsn",
+      "kg_invalid_state",
     ]) {
       expect(Object.hasOwn(KG_MESSAGES, t), t).toBe(true);
     }
+  });
+});
+
+describe("GST fields of an invoice (Phase 4)", () => {
+  const RATE = "55555555-aaaa-4bbb-8ccc-000000000018";
+
+  it("accepts a tax rate id and an HSN/SAC on a line, and a place of supply on the invoice", () => {
+    const parsed = saveInvoiceSchema.parse({
+      ...good,
+      placeOfSupply: "29",
+      lines: [{ ...line, taxRateId: RATE, hsnSac: " 7214 " }],
+    });
+    expect(parsed.placeOfSupply).toBe("29");
+    expect(parsed.lines[0]).toMatchObject({ taxRateId: RATE, hsnSac: "7214" });
+  });
+
+  it("treats an empty rate, HSN/SAC or place of supply as none (untaxed line, the party's state)", () => {
+    const parsed = saveInvoiceSchema.parse({
+      ...good,
+      placeOfSupply: "",
+      lines: [{ ...line, taxRateId: "", hsnSac: "  " }],
+    });
+    expect(parsed.placeOfSupply).toBeNull();
+    expect(parsed.lines[0]).toMatchObject({ taxRateId: null, hsnSac: null });
+  });
+
+  it("accepts a 4, 6 or 8 digit HSN/SAC only", () => {
+    for (const hsnSac of ["1001", "123456", "12345678"]) {
+      expect(token({ ...good, lines: [{ ...line, hsnSac }] })).toBe("OK");
+    }
+    for (const hsnSac of ["123", "12345", "1234567", "123456789", "ABCD", "12 34", "1234.5"]) {
+      expect(token({ ...good, lines: [{ ...line, hsnSac }] }), hsnSac).toBe("kg_invalid_hsn");
+    }
+  });
+
+  it("refuses a place of supply that is not on the fixed list of state codes", () => {
+    for (const placeOfSupply of ["27", "29", "99", "97"]) {
+      expect(token({ ...good, placeOfSupply }), placeOfSupply).toBe("OK");
+    }
+    for (const placeOfSupply of ["00", "1", "270", "MH", "28", "98"]) {
+      expect(token({ ...good, placeOfSupply }), placeOfSupply).toBe("kg_invalid_state");
+    }
+  });
+
+  it("refuses a malformed tax rate id with the not-found token, never passing it on", () => {
+    expect(token({ ...good, lines: [{ ...line, taxRateId: "nope" }] })).toBe("kg_not_found");
+  });
+
+  it("has no place for a company, user or role id: unknown keys are not carried", () => {
+    const parsed = saveInvoiceSchema.parse({ ...good, companyId: PARTY, role: "Owner" });
+    expect(Object.keys(parsed)).not.toContain("companyId");
+    expect(Object.keys(parsed)).not.toContain("role");
   });
 });
 

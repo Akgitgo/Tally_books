@@ -206,7 +206,7 @@ export async function getVoucherList(
         SELECT v.id, v.voucher_type, v.status, v.number, v.voucher_date, v.created_at, v.narration,
                v.replaces_voucher_id, v.is_year_end_closing,
                coalesce((SELECT sum(l.debit) FROM app.voucher_lines l WHERE l.company_id = v.company_id AND l.voucher_id = v.id
-                           AND (l.line_kind = 'normal' OR v.voucher_type = 'stock_adjustment')), 0.00) AS total,
+                           AND (l.line_kind IN ('normal', 'tax') OR v.voucher_type = 'stock_adjustment')), 0.00) AS total,
                nullif(substring(v.number from '[0-9]+$'), '')::numeric AS number_seq
           FROM app.vouchers v
          WHERE v.company_id = app.current_company_id()
@@ -290,8 +290,11 @@ export interface VoucherLine {
   debit: string;
   credit: string;
   narration: string | null;
-  /** `stock_cost` = a SYSTEM line written at posting (cost of goods sold against Inventory, D-064); never typed by a person. */
-  kind: "normal" | "stock_cost";
+  /**
+   * `stock_cost` = a SYSTEM line written at posting (cost of goods sold against Inventory, D-064); `tax` = a GST line of an
+   * invoice (output or input CGST, SGST, IGST; Phase 4). Neither is ever typed by a person.
+   */
+  kind: "normal" | "stock_cost" | "tax";
 }
 
 export interface VoucherDetail {
@@ -399,7 +402,7 @@ export async function getVoucher(
       debit: l.debit,
       credit: l.credit,
       narration: l.narration,
-      kind: l.line_kind === "stock_cost" ? "stock_cost" : "normal",
+      kind: l.line_kind === "stock_cost" ? "stock_cost" : l.line_kind === "tax" ? "tax" : "normal",
     }));
 
     const reverses = ref(row.reverses_id, row.reverses_number);

@@ -11,11 +11,13 @@ import {
   isBlankLine,
   itemPatch,
   lineFromSaved,
+  lineRatePercent,
   needsNoLedger,
   padRows,
   prepareLines,
   rowIssues,
   signedRoundOff,
+  type GstContext,
   type InvoiceLineState,
   type ItemChoice,
 } from "./invoice-model";
@@ -277,5 +279,167 @@ describe("item lines (Phase 3b)", () => {
       itemLabel: "Steel rod",
     });
     expect(lineFromSaved("k", { ...saved, itemId: null, itemName: null })).not.toHaveProperty("itemId");
+  });
+});
+
+describe("GST on the lines (Phase 4)", () => {
+  const R5 = "55555555-aaaa-4bbb-8ccc-000000000005";
+  const R18 = "55555555-aaaa-4bbb-8ccc-000000000018";
+  const rateById = new Map([
+    [R5, "5.000"],
+    [R18, "18.000"],
+  ]);
+  const ctx = (patch: Partial<GstContext> = {}): GstContext => ({
+    rateById,
+    rounding: "invoice_total_only",
+    interstate: false,
+    ...patch,
+  });
+  const taxed = (quantity: string, rate: string, taxRateId: string, key: string): InvoiceLineState =>
+    line({ key, description: key, quantity, rate, taxRateId });
+
+  it("is exactly the untaxed totals without a GST context, and with a context when no line carries a rate", () => {
+    const lines = [full("A", "3", "33.33", "a"), full("B", "1", "100.00", "b")];
+    const plain = computeInvoiceTotals(lines);
+    expect(plain.tax).toBeNull();
+    expect(computeInvoiceTotals(lines, ctx())).toEqual(plain);
+    expect(computeInvoiceTotals(lines, null)).toEqual(plain);
+    expect(plain.preview.total.toString()).toBe("200.00");
+  });
+
+  it("adds CGST and SGST at half the rate each within the company's state, and rounds the total once to the rupee", () => {
+    const lines = [
+      taxed("1", "1000", R18, "a"),
+      taxed("3", "33.33", R18, "b"),
+      taxed("1", "500", R5, "c"),
+      full("Untaxed", "1", "100", "d"),
+    ];
+    const totals = computeInvoiceTotals(lines, ctx());
+    // 18%: 1099.99 -> CGST 98.9991 -> 99.00, SGST 99.00. 5%: 500.00 -> 12.50 each. Subtotal 1699.99, tax 223.00.
+    expect(totals.tax?.rows.map((r) => r.rate)).toEqual(["18.000", "5.000"]);
+    expect(totals.tax?.cgst.toString()).toBe("111.50");
+    expect(totals.tax?.sgst.toString()).toBe("111.50");
+    expect(totals.tax?.igst.toString()).toBe("0.00");
+    expect(totals.tax?.tax.toString()).toBe("223.00");
+    expect(totals.preview.subtotal.toString()).toBe("1699.99");
+    expect(totals.preview.total.toString()).toBe("1923.00");
+    expect(totals.preview.roundOff.toString()).toBe("0.01");
+    expect(totals.preview.blocker).toBeNull();
+  });
+
+  it("charges IGST at the full rate for another state", () => {
+    const totals = computeInvoiceTotals([taxed("1", "1000", R18, "a")], ctx({ interstate: true }));
+    expect(totals.tax?.igst.toString()).toBe("180.00");
+    expect(totals.tax?.cgst.toString()).toBe("0.00");
+    expect(totals.tax?.sgst.toString()).toBe("0.00");
+    expect(totals.preview.total.toString()).toBe("1180.00");
+    expect(totals.preview.roundOff.toString()).toBe("0.00");
+  });
+
+  it("follows the company's tax rounding option: once per rate on the sum, or per line then summed", () => {
+    const lines = [taxed("1", "10.10", R5, "a"), taxed("1", "10.10", R5, "b")];
+    const once = computeInvoiceTotals(lines, ctx({ rounding: "invoice_total_only" }));
+    const perLine = computeInvoiceTotals(lines, ctx({ rounding: "per_tax_line" }));
+    // 20.20 x 2.5% = 0.505 -> 0.51 each of CGST and SGST; per line 10.10 x 2.5% = 0.2525 -> 0.25, so 0.50 each.
+    expect(once.tax?.tax.toString()).toBe("1.02");
+    expect(perLine.tax?.tax.toString()).toBe("1.00");
+    expect(once.preview.total.toString()).toBe("21.00");
+    expect(once.preview.roundOff.toString()).toBe("-0.22");
+    expect(perLine.preview.roundOff.toString()).toBe("-0.20");
+  });
+
+  it("can differ by a paisa between CGST plus SGST and the full-rate tax (CGST equals SGST)", () => {
+    const lines = [taxed("1", "10.10", R5, "a"), taxed("1", "10.10", R5, "b")];
+    const intra = computeInvoiceTotals(lines, ctx());
+    const inter = computeInvoiceTotals(lines, ctx({ interstate: true }));
+    expect(intra.tax?.tax.toString()).toBe("1.02");
+    expect(inter.tax?.tax.toString()).toBe("1.01");
+  });
+
+  it("uses the rate saved with a line when its rate is no longer in the active list", () => {
+    const gone = line({
+      key: "a",
+      description: "A",
+      quantity: "1",
+      rate: "100",
+      taxRateId: "gone",
+      taxRatePercent: "12.000",
+    });
+    expect(lineRatePercent(gone, rateById)).toBe("12.000");
+    expect(lineRatePercent(line({ taxRateId: "" }), rateById)).toBeNull();
+    expect(lineRatePercent(line({ taxRateId: R5, taxRatePercent: "99.000" }), rateById)).toBe("5.000");
+    expect(computeInvoiceTotals([gone], ctx()).tax?.tax.toString()).toBe("12.00");
+  });
+
+  it("leaves a row with a problem out of the tax and keeps the total blocked", () => {
+    const totals = computeInvoiceTotals([taxed("1", "100", R18, "a"), taxed("1.5555", "2", R18, "b")], ctx());
+    expect(totals.preview.blocker).not.toBeNull();
+    expect(totals.tax?.taxable.toString()).toBe("100.00");
+  });
+
+  it("a taxed invoice whose total rounds to nothing is still the zero-total blocker", () => {
+    const totals = computeInvoiceTotals([taxed("1", "0.10", R5, "a")], ctx());
+    expect(totals.preview.total.toString()).toBe("0.00");
+    expect(totals.preview.blocker).toBe("total_zero");
+  });
+
+  it("checks an HSN/SAC when one is typed: 4, 6 or 8 digits, and nothing else", () => {
+    const base = full("A", "1", "100");
+    for (const ok of ["", "  ", "1001", "123456", "12345678"]) {
+      expect(rowIssues({ ...base, hsnSac: ok }, true).map((i) => i.field)).not.toContain("hsn");
+    }
+    for (const bad of ["123", "12345", "1234567", "ABCD", "12 34"]) {
+      const issue = rowIssues({ ...base, hsnSac: bad }, true).find((i) => i.field === "hsn");
+      expect(issue?.message).toBe(KG_MESSAGES.kg_invalid_hsn);
+    }
+  });
+
+  it("sends the rate and the HSN/SAC only for a line that has them", () => {
+    const sent = prepareLines([{ ...taxed("1", "100", R18, "a"), hsnSac: " 1001 " }, full("Plain", "1", "50", "b")]);
+    expect(sent.problems).toEqual([]);
+    expect(sent.lines[0]).toMatchObject({ taxRateId: R18, hsnSac: "1001" });
+    expect(sent.lines[1]).not.toHaveProperty("taxRateId");
+    expect(sent.lines[1]).not.toHaveProperty("hsnSac");
+  });
+
+  it("suggests an item's default rate and HSN/SAC on a line that has none, only for a company that charges tax", () => {
+    const item: ItemChoice = { ...ITEM, hsnSac: "7214", defaultTaxRateId: R18 };
+    const blank = line({ key: "line-0", ledgerId: "" });
+    expect(itemPatch(blank, item, "sales")).not.toHaveProperty("taxRateId");
+    expect(itemPatch(blank, item, "sales")).not.toHaveProperty("hsnSac");
+    expect(itemPatch(blank, item, "sales", new Set([R18]))).toMatchObject({ taxRateId: R18, hsnSac: "7214" });
+    // A rate that is not active, a rate or an HSN/SAC the person already chose: left alone.
+    expect(itemPatch(blank, item, "sales", new Set([R5]))).not.toHaveProperty("taxRateId");
+    const chosen = line({ key: "line-0", ledgerId: "", taxRateId: R5, hsnSac: "9999" });
+    expect(itemPatch(chosen, item, "sales", new Set([R18, R5]))).not.toHaveProperty("taxRateId");
+    expect(itemPatch(chosen, item, "sales", new Set([R18, R5]))).not.toHaveProperty("hsnSac");
+  });
+
+  it("a saved taxed line comes back with its rate, its name and its HSN/SAC", () => {
+    const saved = {
+      description: "Steel rod",
+      quantity: "2.000",
+      rate: "100.00",
+      ledgerId: LEDGER,
+      ledgerName: "Sales",
+    };
+    expect(
+      lineFromSaved("k", {
+        ...saved,
+        taxRateId: R18,
+        taxRatePercent: "18.000",
+        taxRateName: "GST 18%",
+        hsnSac: "7214",
+      }),
+    ).toMatchObject({ taxRateId: R18, taxRatePercent: "18.000", taxRateLabel: "GST 18%", hsnSac: "7214" });
+    const plain = lineFromSaved("k", {
+      ...saved,
+      taxRateId: null,
+      taxRatePercent: null,
+      taxRateName: null,
+      hsnSac: null,
+    });
+    expect(plain).not.toHaveProperty("taxRateId");
+    expect(plain).not.toHaveProperty("hsnSac");
   });
 });

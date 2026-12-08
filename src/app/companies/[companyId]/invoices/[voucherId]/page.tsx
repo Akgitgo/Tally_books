@@ -155,8 +155,14 @@ export default async function InvoicePage({
         name: p.name,
         code: p.code,
         path: INVOICE_PARTY_LABELS[p.kind === "customer" ? "sales" : "purchase"],
+        gstState: p.gstState,
       }))
     : [];
+  // GST (Phase 4): the saved place of supply counts as "chosen" only when it differs from what the default would be now.
+  const defaultPlace = form
+    ? (form.parties.find((p) => p.id === invoice.party.id)?.gstState ?? form.gst.companyState)
+    : null;
+  const chosenPlace = invoice.gst && invoice.gst.place !== defaultPlace ? invoice.gst.place : "";
 
   const title = invoiceTitle(invoice.kind, invoice.number);
   const noun = INVOICE_DOCUMENT_TITLES[invoice.kind].toLowerCase();
@@ -232,6 +238,7 @@ export default async function InvoicePage({
             dueDate: invoice.dueDate ?? "",
             partyReference: invoice.partyReference ?? "",
             notes: invoice.notes ?? "",
+            placeOfSupply: chosenPlace,
             lines: invoice.lines.map((l, i) => lineFromSaved(`line-${i}`, l)),
           }}
           parties={parties}
@@ -240,6 +247,7 @@ export default async function InvoicePage({
           inventoryLedgerId={form.inventoryLedgerId}
           stockLedgersChosen={form.stockLedgersChosen}
           negativeStockAllowed={form.negativeStockAllowed}
+          gst={form.gst}
           years={form.years}
           roundOff={form.roundOff}
           roundOffGroups={(setting?.groups ?? []).map((g) => ({ id: g.id, label: g.path }))}

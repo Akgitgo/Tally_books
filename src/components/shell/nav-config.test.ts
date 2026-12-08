@@ -11,7 +11,7 @@ describe("visibleNav", () => {
       [null, ["Dashboard"]],
       ["Daily work", ["Vouchers", "Invoices", "Parties", "Items", "Stock"]],
       ["Books", ["Accounts", "Reports"]],
-      ["Company", ["Financial years", "Members", "Roles", "Audit log", "Settings"]],
+      ["Company", ["Financial years", "Members", "Roles", "Audit log", "Export books", "Settings"]],
     ]);
   });
 
@@ -37,6 +37,15 @@ describe("visibleNav", () => {
     ]);
     expect(viewer).not.toContain("Roles");
     expect(viewer).not.toContain("Audit log");
+    expect(viewer).not.toContain("Export books");
+  });
+
+  it("offers the books export to audit.view holders only (Owner, Admin and Auditor)", () => {
+    expect(labels(["audit.view"])).toEqual(["Audit log", "Export books"]);
+    for (const role of ["Owner", "Admin", "Auditor"] as const)
+      expect(labels(SYSTEM_ROLES[role])).toContain("Export books");
+    for (const role of ["Viewer", "Data Entry"] as const)
+      expect(labels(SYSTEM_ROLES[role])).not.toContain("Export books");
   });
 
   it("shows Settings to company.update or company.view, and nothing else of the company group to them", () => {

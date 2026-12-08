@@ -61,10 +61,10 @@ function ChoiceReadOnly({ policy }: { policy: PolicyChoiceProps }) {
 }
 
 /**
- * The "Accounting policies" panel body (D-061): one block per setting, each saved on its own. The year-end treatment and
- * (Phase 3b, D-064) the stock valuation method and the negative-stock choice are active; the tax rounding and the GST scope
- * are recorded and audited and nothing reads them yet (their badge says so). Someone without `company.update` sees the
- * choices read-only. Hiding or disabling controls is convenience: the database function re-checks the permission and
+ * The "Accounting policies" panel body (D-061): one block per setting, each saved on its own. All five choices are active:
+ * the year-end treatment, (Phase 3b, D-064) the stock valuation method and the negative-stock choice, and (Phase 4, D-065)
+ * the tax rounding and the GST scope, so no "Not active yet" badge is shown for any of them (a setting that is not active
+ * would carry its `inactiveNote` as a badge). Someone without `company.update` sees the choices read-only. Hiding or disabling controls is convenience: the database function re-checks the permission and
  * refuses a change of the year-end treatment once a year is locked, and of the two stock settings once stock is posted.
  */
 export function PoliciesPanelBody({ companyId, view }: { companyId: string; view: PoliciesView }) {

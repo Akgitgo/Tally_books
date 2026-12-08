@@ -118,6 +118,14 @@ const ENTRIES: readonly Entry[] = [
     keywords: ["history", "changes", "trail", "activity"],
   },
   {
+    slug: "export",
+    path: "/export",
+    label: "Export books",
+    group: "Company",
+    needs: "audit.view",
+    keywords: ["download", "backup", "safekeeping", "copy of the books", "zip", "csv", "archive", "records"],
+  },
+  {
     slug: "settings",
     path: "/settings",
     label: "Settings",
@@ -180,6 +188,14 @@ const ENTRIES: readonly Entry[] = [
     group: "Report",
     needs: "vouchers.view",
     keywords: ["ageing", "aging", "outstanding", "overdue", "creditors", "suppliers", "what i owe", "age analysis"],
+  },
+  {
+    slug: "gst-report",
+    path: "/reports/gst",
+    label: "GST working paper",
+    group: "Report",
+    needs: "vouchers.view",
+    keywords: ["gst", "tax", "output tax", "input tax", "cgst", "sgst", "igst", "gstr", "return", "working paper"],
   },
   {
     slug: "opening-balances",
@@ -268,6 +284,14 @@ const ENTRIES: readonly Entry[] = [
     group: "Stock",
     needs: "vouchers.view",
     keywords: ["valuation", "weighted average", "fifo", "negative stock", "inventory ledger", "cost of goods sold"],
+  },
+  {
+    slug: "gst-settings",
+    path: "/settings/gst",
+    label: "GST settings",
+    group: "Invoice",
+    needs: "vouchers.view",
+    keywords: ["gst", "gstin", "tax rate", "registration", "cgst", "sgst", "igst", "place of supply", "hsn", "sac"],
   },
 ];
 

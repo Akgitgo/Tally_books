@@ -6,7 +6,8 @@ import { buttonVariants } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
 import { Table, TableWrap, TBody, Td, Th, THead } from "@/components/ui/table";
 import { getVerifiedUser } from "@/lib/auth/session.next.server";
-import { Money } from "@/lib/money";
+import { Money, displayRate } from "@/lib/money";
+import { getItemTax } from "@/modules/gst";
 import {
   getItem,
   getItemLedger,
@@ -16,6 +17,7 @@ import {
   showQuantity,
 } from "@/modules/stock";
 import { CompanyNav } from "../../../_components/company-nav";
+import { ItemTaxForm } from "../../settings/gst/gst-forms";
 import { showAmount } from "../../vouchers/format";
 import { EditItemForm, ItemActiveForm } from "../item-forms";
 
@@ -49,6 +51,10 @@ export default async function ItemPage({ params }: { params: Promise<{ companyId
   const canManage = detail.permissions.includes("accounts.manage");
   const canSeeStock = detail.permissions.includes("vouchers.view");
   const ledger = canSeeStock ? await getItemLedger(user, companyId, itemId) : null;
+  // GST details (Phase 4): shown when the company charges tax, or when the item already has some.
+  const tax = await getItemTax(user, companyId, itemId);
+  const showTax = tax !== null && (tax.companyCharges || tax.hsnSac !== null || tax.defaultTaxRateId !== null);
+  const defaultRate = tax?.rates.find((r) => r.id === tax.defaultTaxRateId) ?? null;
   const base = `/companies/${companyId}`;
 
   return (
@@ -115,10 +121,48 @@ export default async function ItemPage({ params }: { params: Promise<{ companyId
               unitLocked={detail.hasMovements}
             />
           </section>
+          {tax && showTax ? (
+            <section aria-labelledby="item-gst-heading" className="bg-card space-y-3 rounded-lg border p-4 sm:p-5">
+              <div className="space-y-0.5">
+                <h2 id="item-gst-heading" className="text-[15px] font-semibold">
+                  GST details
+                </h2>
+                <p className="text-muted-foreground max-w-3xl text-[13px]">
+                  Optional. The HSN or SAC code (4, 6 or 8 digits) is copied onto an invoice line when it is saved. The
+                  default rate is only a suggestion on a new line: you can change or clear it there. Not verified by a
+                  Chartered Accountant.
+                </p>
+              </div>
+              <ItemTaxForm
+                companyId={companyId}
+                itemId={item.id}
+                current={{ hsn: tax.hsnSac ?? "", rateId: tax.defaultTaxRateId ?? "" }}
+                rates={tax.rates}
+              />
+            </section>
+          ) : null}
           <section className="bg-card rounded-lg border p-4 sm:p-5">
             <ItemActiveForm companyId={companyId} itemId={item.id} active={item.isActive} />
           </section>
         </>
+      ) : tax && showTax ? (
+        <section aria-labelledby="item-gst-heading" className="bg-card space-y-2 rounded-lg border p-4 sm:p-5">
+          <h2 id="item-gst-heading" className="text-[15px] font-semibold">
+            GST details
+          </h2>
+          <dl className="grid gap-x-8 gap-y-2 text-sm sm:grid-cols-2" data-testid="item-gst-current">
+            <div>
+              <dt className="text-muted-foreground text-xs font-medium">HSN or SAC</dt>
+              <dd className="font-medium tabular-nums">{tax.hsnSac ?? "None"}</dd>
+            </div>
+            <div>
+              <dt className="text-muted-foreground text-xs font-medium">Default rate</dt>
+              <dd className="font-medium">
+                {defaultRate ? `${defaultRate.name} (${displayRate(defaultRate.ratePercent)}%)` : "None"}
+              </dd>
+            </div>
+          </dl>
+        </section>
       ) : null}
 
       {ledger ? (

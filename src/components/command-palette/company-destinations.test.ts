@@ -22,6 +22,7 @@ describe("companyDestinations", () => {
       "Stock",
       "Reports",
       "Audit log",
+      "Export books",
       "Settings",
       "Day Book",
       "Ledger statement",
@@ -30,6 +31,7 @@ describe("companyDestinations", () => {
       "Balance Sheet",
       "Receivables ageing",
       "Payables ageing",
+      "GST working paper",
       "Opening balances",
       "New voucher: Payment",
       "New voucher: Receipt",
@@ -41,6 +43,7 @@ describe("companyDestinations", () => {
       "Stock adjustments",
       "New stock adjustment",
       "Stock settings",
+      "GST settings",
     ]);
   });
 
@@ -69,16 +72,19 @@ describe("companyDestinations", () => {
       "Balance Sheet",
       "Receivables ageing",
       "Payables ageing",
+      "GST working paper",
       "Opening balances",
       "Invoice settings",
       "Stock adjustments",
       "Stock settings",
+      "GST settings",
     ]);
     expect(labels).not.toContain("New sales invoice");
     expect(labels).not.toContain("New purchase bill");
     expect(labels).not.toContain("New stock adjustment");
     expect(labels).not.toContain("Roles");
     expect(labels).not.toContain("Audit log");
+    expect(labels).not.toContain("Export books");
   });
 
   it("offers voucher creation to holders of vouchers.create only", () => {
@@ -112,10 +118,12 @@ describe("companyDestinations", () => {
       "Balance Sheet",
       "Receivables ageing",
       "Payables ageing",
+      "GST working paper",
       "Opening balances",
       "Invoice settings",
       "Stock adjustments",
       "Stock settings",
+      "GST settings",
     ]);
   });
 
@@ -132,7 +140,7 @@ describe("companyDestinations", () => {
   });
 
   it("shows the audit log only to audit.view and Roles only to roles.view", () => {
-    expect(labelsFor(["audit.view"])).toEqual(["Audit log"]);
+    expect(labelsFor(["audit.view"])).toEqual(["Audit log", "Export books"]);
     expect(labelsFor(["roles.view"])).toEqual(["Roles"]);
     expect(labelsFor(["members.manage"])).toEqual([]);
   });
@@ -141,6 +149,7 @@ describe("companyDestinations", () => {
     const byLabel = new Map(companyDestinations(COMPANY, PERMISSIONS).map((d) => [d.label, d.href]));
     expect(byLabel.get("Dashboard")).toBe(`/companies/${COMPANY}`);
     expect(byLabel.get("Members")).toBe(`/companies/${COMPANY}/members`);
+    expect(byLabel.get("Export books")).toBe(`/companies/${COMPANY}/export`);
     expect(byLabel.get("Trial Balance")).toBe(`/companies/${COMPANY}/reports/trial-balance`);
     expect(byLabel.get("New voucher: Contra")).toBe(`/companies/${COMPANY}/vouchers/new?type=contra`);
     expect(byLabel.get("Invoices")).toBe(`/companies/${COMPANY}/invoices`);
@@ -149,6 +158,8 @@ describe("companyDestinations", () => {
     expect(byLabel.get("Invoice settings")).toBe(`/companies/${COMPANY}/invoices/settings`);
     expect(byLabel.get("Receivables ageing")).toBe(`/companies/${COMPANY}/reports/ageing?kind=receivables`);
     expect(byLabel.get("Payables ageing")).toBe(`/companies/${COMPANY}/reports/ageing?kind=payables`);
+    expect(byLabel.get("GST working paper")).toBe(`/companies/${COMPANY}/reports/gst`);
+    expect(byLabel.get("GST settings")).toBe(`/companies/${COMPANY}/settings/gst`);
   });
 
   it("gives every destination a unique id and a safe internal href", () => {

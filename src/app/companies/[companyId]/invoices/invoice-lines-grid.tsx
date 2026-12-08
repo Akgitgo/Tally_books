@@ -4,7 +4,7 @@ import { Icon } from "@/components/icons";
 import { MAX_DESCRIPTION_LENGTH } from "@/components/invoices/invoice-pure";
 import { showQuantity } from "@/components/stock/stock-pure";
 import { Button } from "@/components/ui/button";
-import { formatInr, type Money } from "@/lib/money";
+import { displayRate, formatInr, type Money } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import type { LedgerChoice } from "../vouchers/entry-model";
 import { CELL_INPUT, LedgerPicker } from "../vouchers/ledger-picker";
@@ -16,6 +16,7 @@ import {
   type InvoiceLineState,
   type ItemChoice,
   type RowIssue,
+  type TaxRateChoice,
 } from "./invoice-model";
 
 /**
@@ -24,6 +25,8 @@ import {
  * labelled fields.
  */
 const ROW_COLUMNS = "@2xl:grid-cols-[2.25rem_minmax(0,2.2fr)_6rem_7.5rem_minmax(0,1.6fr)_8rem_2.75rem]";
+/** The same with the tax column (GST, Phase 4): a rate picker and an HSN/SAC field between the rate and the ledger. */
+const ROW_COLUMNS_GST = "@2xl:grid-cols-[2.25rem_minmax(0,2fr)_5.5rem_7rem_9.5rem_minmax(0,1.5fr)_7.5rem_2.75rem]";
 const CELL = "min-w-0 @2xl:border-l";
 
 /**
@@ -42,6 +45,8 @@ export function InvoiceLinesGrid({
   ledgers,
   items,
   negativeStockAllowed,
+  showGst,
+  taxRates,
   amounts,
   showErrors,
   canRemove,
@@ -63,6 +68,13 @@ export function InvoiceLinesGrid({
   items: readonly ItemChoice[];
   /** The company lets stock go below zero: no "more than on hand" hint then (the database decides either way). */
   negativeStockAllowed: boolean;
+  /**
+   * GST (Phase 4): the company is Regular with a GSTIN, so every line may carry a tax rate and an HSN/SAC. Without it the
+   * grid has no tax column and is exactly what it was before GST existed.
+   */
+  showGst: boolean;
+  /** The active tax rates for the picker. */
+  taxRates: readonly TaxRateChoice[];
   /** The exact amount of each started row by its key (`null` = none yet or a problem). */
   amounts: ReadonlyMap<string, Money | null>;
   /** After a failed save, rows with something missing are marked as invalid. */
@@ -79,6 +91,7 @@ export function InvoiceLinesGrid({
   onItemPicked: (key: string) => void;
 }) {
   const showItems = items.length > 0 || lines.some((l) => (l.itemId ?? "") !== "");
+  const columns = showGst ? ROW_COLUMNS_GST : ROW_COLUMNS;
   const itemChoices = items.map((i) => ({
     id: i.id,
     name: i.name,
@@ -91,13 +104,14 @@ export function InvoiceLinesGrid({
         aria-hidden="true"
         className={cn(
           "text-muted-foreground bg-muted/50 hidden h-8 items-center border-y text-xs font-medium @2xl:grid",
-          ROW_COLUMNS,
+          columns,
         )}
       >
         <span className="text-center">#</span>
         <span className="px-2.5">Description</span>
         <span className="px-2.5 text-right">Quantity</span>
         <span className="px-2.5 text-right">Rate (₹)</span>
+        {showGst ? <span className="px-2.5">Tax rate, HSN/SAC</span> : null}
         <span className="px-2.5">Ledger</span>
         <span className="px-2.5 text-right">Amount (₹)</span>
         <span />
@@ -125,7 +139,7 @@ export function InvoiceLinesGrid({
                 "group/row bg-card grid grid-cols-2 gap-x-3 gap-y-2 rounded-lg border p-3",
                 "@2xl:items-stretch @2xl:gap-0 @2xl:rounded-none @2xl:border-0 @2xl:border-b @2xl:bg-transparent @2xl:p-0",
                 "@2xl:hover:bg-muted/40 @2xl:focus-within:bg-accent/50",
-                ROW_COLUMNS,
+                columns,
               )}
             >
               <div
@@ -212,6 +226,18 @@ export function InvoiceLinesGrid({
                 onChange={(value) => onChange(line.key, { rate: value })}
               />
 
+              {showGst ? (
+                <TaxCell
+                  base={base}
+                  n={n}
+                  line={line}
+                  rates={taxRates}
+                  invalid={has("hsn")}
+                  describedBy={describedFor("hsn")}
+                  onChange={(patch) => onChange(line.key, patch)}
+                />
+              ) : null}
+
               <div className={cn(CELL, "order-6 col-span-2 @2xl:order-none @2xl:col-span-1")}>
                 <label htmlFor={`${base}-ledger`} className="sr-only">
                   Ledger for line {n}
@@ -289,6 +315,93 @@ export function InvoiceLinesGrid({
           );
         })}
       </ol>
+    </div>
+  );
+}
+
+/**
+ * GST (Phase 4): the tax rate of one line (a picker of the company's active rates; "No tax" = an untaxed line) and the line's
+ * HSN/SAC (optional; 4, 6 or 8 digits; when empty the database takes the item's). A rate that was deactivated after the draft
+ * was saved stays in the list, marked inactive, so the draft can still be read; the database refuses to save it again.
+ * Not CA-verified.
+ */
+function TaxCell({
+  base,
+  n,
+  line,
+  rates,
+  invalid,
+  describedBy,
+  onChange,
+}: {
+  base: string;
+  n: number;
+  line: InvoiceLineState;
+  rates: readonly TaxRateChoice[];
+  invalid: boolean;
+  describedBy: string | undefined;
+  onChange: (patch: Partial<InvoiceLineState>) => void;
+}) {
+  const chosen = line.taxRateId ?? "";
+  const known = rates.some((r) => r.id === chosen);
+  return (
+    <div
+      className={cn(
+        CELL,
+        "order-5 col-span-2 @2xl:order-none @2xl:col-span-1 @2xl:flex @2xl:flex-col @2xl:justify-center",
+      )}
+    >
+      <label htmlFor={`${base}-tax`} className="mb-1 block text-xs font-medium @2xl:sr-only">
+        Tax rate<span className="sr-only"> for line {n}</span>
+      </label>
+      <select
+        id={`${base}-tax`}
+        data-line={line.key}
+        data-cell="tax"
+        value={chosen}
+        className={cn(CELL_INPUT, "pr-1")}
+        onChange={(event) => {
+          const id = event.target.value;
+          const picked = rates.find((r) => r.id === id);
+          onChange({
+            taxRateId: id,
+            taxRatePercent: picked ? picked.ratePercent : "",
+            taxRateLabel: picked ? picked.name : "",
+          });
+        }}
+      >
+        <option value="">No tax</option>
+        {rates.map((r) => (
+          <option key={r.id} value={r.id}>
+            {r.name} ({displayRate(r.ratePercent)}%)
+          </option>
+        ))}
+        {chosen !== "" && !known ? (
+          <option value={chosen}>
+            {line.taxRateLabel ?? "Saved rate"}
+            {line.taxRatePercent ? ` (${displayRate(line.taxRatePercent)}%)` : ""} - inactive
+          </option>
+        ) : null}
+      </select>
+      <label htmlFor={`${base}-hsn`} className="mt-1 mb-1 block text-xs font-medium @2xl:sr-only">
+        HSN/SAC<span className="sr-only"> for line {n}</span>
+      </label>
+      <input
+        id={`${base}-hsn`}
+        data-line={line.key}
+        data-cell="hsn"
+        type="text"
+        inputMode="numeric"
+        autoComplete="off"
+        spellCheck={false}
+        maxLength={8}
+        placeholder="HSN/SAC"
+        value={line.hsnSac ?? ""}
+        aria-invalid={invalid ? true : undefined}
+        aria-describedby={describedBy}
+        className={cn(CELL_INPUT, "tabular-nums")}
+        onChange={(event) => onChange({ hsnSac: event.target.value.replace(/\D/g, "") })}
+      />
     </div>
   );
 }

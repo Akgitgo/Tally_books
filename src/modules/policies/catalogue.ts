@@ -5,10 +5,11 @@
  * active today. It is PURE (no server code), so the Settings screen and the tests read the same list the database
  * CHECK constraints (migration 20261202000000_company_policies) were written from.
  *
- * The year-end treatment and, since Phase 3b (D-064), the stock valuation method and the negative-stock choice are ACTIVE:
- * the stock module reads them, both options of each are built and tested, and they cannot be changed once a posted stock
- * movement exists. The tax rounding and the GST scope are recorded and audited and nothing reads them yet: each is wired in
- * when GST is built, with both options and tests. The retention period is a recorded value (nothing is ever deleted
+ * The year-end treatment, since Phase 3b (D-064) the stock valuation method and the negative-stock choice, and since Phase 4
+ * (D-065) the tax rounding and the GST scope are ALL ACTIVE: the modules read them, both options of each are built and tested.
+ * The two stock settings cannot be changed once a posted stock movement exists. The tax rounding is read each time an invoice
+ * with GST is saved (and stored with that invoice, so a later change never alters a saved one); the GST scope decides whether
+ * the CSV working papers of the GST report exist. The retention period is a recorded value (nothing is ever deleted
  * automatically). No accounting, tax or stock behaviour is implemented in this file.
  */
 
@@ -76,14 +77,12 @@ export interface ChoicePolicyDefinition {
   title: string;
   /** The question the setting answers, in one line. */
   question: string;
-  /** `true` only when something in the product reads this setting today. */
+  /** `true` only when something in the product reads this setting today (all five are, since Phase 4). */
   active: boolean;
-  /** Shown as a badge when the setting is not active yet (says when it will take effect). */
+  /** Shown as a badge when the setting is not active yet (says when it will take effect); `null` for an active one. */
   inactiveNote: string | null;
   options: readonly [PolicyOption, PolicyOption];
 }
-
-const NOT_ACTIVE_GST = "Not active yet: takes effect when GST is built";
 
 export const CHOICE_POLICIES: readonly ChoicePolicyDefinition[] = [
   {
@@ -113,19 +112,21 @@ export const CHOICE_POLICIES: readonly ChoicePolicyDefinition[] = [
     key: "tax_rounding",
     title: "Tax rounding",
     question: "How are tax amounts rounded on an invoice?",
-    active: false,
-    inactiveNote: NOT_ACTIVE_GST,
+    active: true,
+    inactiveNote: null,
     options: [
       {
         value: "invoice_total_only",
         label: "Invoice total only",
-        summary: "Only the final invoice total is rounded, to the whole rupee (the rule already used for invoices).",
+        summary:
+          "Tax is worked out once for each rate on the invoice and rounded half-up to the paisa; only the final invoice total is rounded to the whole rupee (the rule already used for invoices).",
         isDefault: true,
       },
       {
         value: "per_tax_line",
         label: "Each tax line",
-        summary: "Each tax line is rounded half-up to the paisa, then the invoice total is rounded to the whole rupee.",
+        summary:
+          "The tax of each invoice line is rounded half-up to the paisa and the lines are added; then the invoice total is rounded to the whole rupee.",
         isDefault: false,
       },
     ],
@@ -177,19 +178,21 @@ export const CHOICE_POLICIES: readonly ChoicePolicyDefinition[] = [
     key: "gst_scope",
     title: "GST scope",
     question: "How much of GST does this company use?",
-    active: false,
-    inactiveNote: NOT_ACTIVE_GST,
+    active: true,
+    inactiveNote: null,
     options: [
       {
         value: "tax_invoice_only",
         label: "Tax invoices only",
-        summary: "Tax invoices are issued and nothing else.",
+        summary:
+          "Tax invoices are issued and the GST report is read on screen. No spreadsheet working papers are offered.",
         isDefault: true,
       },
       {
         value: "tax_invoice_plus_returns",
         label: "Tax invoices plus returns",
-        summary: "Tax invoices plus GSTR-1 and GSTR-3B exports, e-invoice and reverse charge.",
+        summary:
+          "Tax invoices plus CSV working papers for your Chartered Accountant (sales and purchase register, rate and state summary, HSN summary, 3B-style totals). They are not the GSTN upload format. E-invoicing, e-way bills and reverse charge are not built.",
         isDefault: false,
       },
     ],

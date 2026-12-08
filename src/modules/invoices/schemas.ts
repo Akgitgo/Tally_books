@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { KG_MESSAGES, type KgToken } from "@/lib/kg-errors";
+import { isGstStateCode } from "@/lib/gst/states";
 import { checkLine, type LineProblem } from "@/lib/money";
 import {
   INVOICE_KINDS,
@@ -78,6 +79,16 @@ export const invoiceLineSchema = z
     rate: z.string().trim(),
     ledgerId: optionalId,
     itemId: optionalId,
+    /** GST (Phase 4): the tax rate picked for this line (a TARGET resolved inside the verified company); null = untaxed. */
+    taxRateId: optionalId,
+    /** GST (Phase 4): the line's HSN/SAC (4, 6 or 8 digits); null = take the item's, or none. Not CA-verified. */
+    hsnSac: z.preprocess(
+      (v) => (typeof v === "string" ? (v.trim() === "" ? null : v.trim()) : emptyToNull(v)),
+      z
+        .string()
+        .regex(/^(\d{4}|\d{6}|\d{8})$/, "kg_invalid_hsn")
+        .nullable(),
+    ),
   })
   .superRefine((line, ctx) => {
     const checked = checkLine(line.quantity, line.rate);
@@ -103,6 +114,8 @@ export const saveInvoiceSchema = z
     dueDate: optionalIsoDate,
     partyReference: optionalText(MAX_REFERENCE_LENGTH),
     notes: optionalText(MAX_NOTES_LENGTH),
+    /** GST (Phase 4): the place of supply, a two-digit state code; null = the party's state, else the company's. */
+    placeOfSupply: z.preprocess(emptyToNull, z.string().refine(isGstStateCode, "kg_invalid_state").nullable()),
     lines: z.array(invoiceLineSchema).min(1).max(MAX_INVOICE_LINES),
     idempotencyKey,
   })
@@ -219,6 +232,7 @@ const FIELD_TOKENS: Readonly<Record<string, KgToken>> = {
   ledgerId: "kg_not_found",
   groupId: "kg_not_found",
   itemId: "kg_not_found",
+  placeOfSupply: "kg_invalid_state",
 };
 
 const LINE_FIELD_TOKENS: Readonly<Record<string, KgToken>> = {
@@ -227,6 +241,8 @@ const LINE_FIELD_TOKENS: Readonly<Record<string, KgToken>> = {
   rate: "kg_invalid_rate",
   ledgerId: "kg_invalid_invoice_lines",
   itemId: "kg_not_found",
+  taxRateId: "kg_not_found",
+  hsnSac: "kg_invalid_hsn",
 };
 
 const isToken = (message: unknown): message is KgToken =>

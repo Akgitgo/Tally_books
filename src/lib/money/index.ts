@@ -12,3 +12,16 @@ export {
   type TotalsBlocker,
   type TotalsPreview,
 } from "./invoice-lines";
+export {
+  computeGst,
+  displayRate,
+  invoiceWithTax,
+  parseRateMilli,
+  rateKey,
+  taxOn,
+  type GstComputation,
+  type GstLineInput,
+  type GstRateRow,
+  type GstSplit,
+  type TaxRounding,
+} from "./gst-tax";

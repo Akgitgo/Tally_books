@@ -2,15 +2,15 @@
 
 **What this page is.** On 2026-12-08 the owner directed (D-061) that, wherever a question to the Chartered Accountant (CA) has two workable answers, Khata Grid holds **both**, and a company Owner or Admin picks one in **Settings > Accounting policies**. The first option of each pair is the **default**: it is either the answer the owner and CA already gave or the safer one. The **second option has not been checked by a CA**; the Settings screen says "Not verified by a Chartered Accountant" next to it. This page is the list to hand to the CA: for each second option, what it does, what to verify, and the one question that settles it.
 
-**What is built.** Rows 1, 3 and 4 are active: the year-end treatment (D-061) and, since the items and stock phase (D-064), the stock valuation method and the negative-stock choice. Rows 2 and 5 are stored and audited per company, and nothing reads them yet, because the GST step is not built; the screen marks them "Not active yet". When a module is built it must implement both options and tests for each (D-061), and a choice already made is kept.
+**What is built.** All five rows are active: the year-end treatment (D-061), the stock valuation method and the negative-stock choice (items and stock phase, D-064), and, since the GST phase (D-065), the tax rounding and the GST scope. When a module is built it must implement both options and tests for each (D-061), and a choice already made is kept. **None of the GST rules is verified by a Chartered Accountant**: rows 2 and 5 describe a working implementation of both options, and the GST screens say so.
 
 | # | Setting | Default (first option) | Second option | Status today |
 |---|---|---|---|---|
 | 1 | Year-end treatment | Balance forward | Close to reserves | **Active** |
-| 2 | Tax rounding | Invoice total only | Each tax line | Recorded only |
+| 2 | Tax rounding | Invoice total only | Each tax line | **Active** (GST, D-065) |
 | 3 | Stock valuation | Weighted average | First in, first out (FIFO) | **Active** |
 | 4 | Negative stock | Not allowed | Allowed | **Active** |
-| 5 | GST scope | Tax invoices only | Tax invoices plus returns | Recorded only |
+| 5 | GST scope | Tax invoices only | Tax invoices plus returns | **Active** (GST, D-065) |
 
 ## 1. Year-end treatment: "Close to reserves" (active)
 
@@ -21,13 +21,14 @@
 | **What to verify** | (a) The closing entry is a journal dated the last day of the year with one line per income and expense ledger and one line to the reserves ledger. (b) The reserves ledger: the product accepts any **active ledger in a liability-type group**, because the chart has no separate capital class (capital is part of liability). Is that right, or must it be a named kind of ledger? (c) A loss is a debit to the reserves ledger and can make it a debit balance. (d) Reversing the journal on re-open and the original being kept. (e) The Profit and Loss, Balance Sheet and Trial Balance agree in both treatments (checked by tests for the same data under both). (f) A year with no income or expense cannot be closed this way ("nothing to close"); such a year needs the default treatment. (g) A closing journal can hold at most 199 income and expense ledgers. |
 | **The one question** | When a year is closed, is it acceptable for the books to post a closing journal that transfers the year's net profit or loss to a reserves ledger chosen by the user (in a proprietorship, partnership or company), instead of carrying the profit as a visible line without any entry? |
 
-## 2. Tax rounding: "Each tax line" (recorded only)
+## 2. Tax rounding: "Each tax line" (active; the default, invoice total only, is active too)
 
 | | |
 |---|---|
-| **What it does (when built)** | Each tax line on an invoice is rounded half-up to the paisa, then the invoice total is rounded to the whole rupee. The default rounds only the final total to the whole rupee (the rule already used for invoices, CA-12). |
-| **What to verify** | Which of the two the law and the GST portal expect on a tax invoice; whether the Round Off line is still needed under "Each tax line"; half-up rounding to the paisa of each line. |
-| **The one question** | On a tax invoice, should each tax line be rounded to the paisa (half up) before the total is rounded to the whole rupee, or should only the final total be rounded? |
+| **What it does** | GST is charged only when the company is a **Regular** taxpayer with a GSTIN (feature spec `docs/features/4-gst.md`). The taxable value of a line is its exact `quantity x rate` (unchanged). Inside the company's state the tax is **CGST and SGST, each at half the rate**; for any other place of supply it is **IGST at the full rate**. **Invoice total only (default):** the tax is worked out **once per rate**, on the sum of the taxable values of that rate; each amount (CGST, SGST or IGST) is rounded **half up to the paisa**. **Each tax line (second option):** the tax of **each line** is rounded half up to the paisa and the invoice's tax is the sum of the lines. In both, only the **final total** is then rounded to the whole rupee (CA-12: exactly 50 paise goes up) and the difference is posted to the Round Off ledger. The company's choice at the moment a document is saved is stored with the document; changing the option later never changes a saved or posted document. |
+| **Worked example** | Two lines of 10.10 at 5%, same state. **Invoice total only:** taxable 20.20; CGST 20.20 x 2.5% = 0.505 rounds half up to **0.51**, SGST **0.51**; tax 1.02; subtotal 20.20 + tax 1.02 = 21.22, total **21.00**, round off -0.22. **Each tax line:** each line 10.10 x 2.5% = 0.2525 rounds to **0.25** per share, so CGST 0.50 and SGST 0.50; tax 1.00; 21.20 gives total **21.00**, round off -0.20. For another state the IGST is 20.20 x 5% = **1.01** under the first option (a paisa less than CGST + SGST), and 0.51 + 0.51 = 1.02 under the second. |
+| **What to verify** | (a) Which of the two the law and the GST portal expect on a tax invoice, and whether either is wrong for some taxpayers. (b) Whether CGST and SGST must always be **equal**: here both are the half-rate tax rounded half up, so CGST + SGST can differ by a paisa from the tax at the full rate (the example above). (c) Half-up rounding to the paisa of each tax amount. (d) That the Round Off line is still posted under both options. (e) That the tax is rounded **per rate** (first option) rather than per invoice or per item. |
+| **The one question** | On a tax invoice, should each tax line be rounded to the paisa (half up) before the total is rounded to the whole rupee, or should the tax be worked out once per rate and only the final total be rounded? And must CGST and SGST always be equal? |
 
 ## 3. Stock valuation: "First in, first out (FIFO)" (active; the default, weighted average, is active too)
 
@@ -47,13 +48,14 @@
 | **What to verify** | What the books and the closing stock must show while a quantity is negative; whether costing the short quantity at the last known unit cost is acceptable, or whether the cost must be adjusted when the purchase arrives (today it is **not** adjusted: the difference stays on the item's value until the item is next issued out completely); whether negative stock may be carried over a year-end. |
 | **The one question** | Is it acceptable to allow stock to go below zero, costing the short quantity at the last known unit cost, and what must be shown for the negative quantity at a year-end? |
 
-## 5. GST scope: "Tax invoices plus returns" (recorded only)
+## 5. GST scope: "Tax invoices plus returns" (active; the default, tax invoices only, is active too)
 
 | | |
 |---|---|
-| **What it does (when built)** | Besides tax invoices, the company uses GSTR-1 and GSTR-3B exports, e-invoice and reverse charge. The default is tax invoices only. |
-| **What to verify** | Which of these documents the entities we serve must produce, and from what turnover each becomes mandatory; the exact export formats. |
-| **The one question** | Which GST returns and documents (GSTR-1, GSTR-3B, e-invoice, reverse charge) must the product produce, and from what turnover? |
+| **What it does** | **Tax invoices only (default):** a taxed sales invoice prints as a "Tax Invoice" (supplier and recipient GSTIN and state, place of supply, HSN or SAC per line, taxable value, rate, tax by rate, total, total in words); a taxed purchase bill records the input tax; the **GST working paper** (Reports) shows outward and inward tax by rate and the net, from posted documents only, labelled **"Working paper, not a return"**. **Tax invoices plus returns (second option):** the working paper also offers five **CSV working papers** (sales register, purchase register, rate and state summary for buyers without a GSTIN on the invoice, HSN or SAC summary, and totals in the manner of a return summary), each headed **"Working paper, not the GSTN upload format"**. They are for the company's Chartered Accountant to work from: no return is filed and no file is produced in the portal's format. |
+| **Not built, on purpose** | E-invoicing, e-way bills, reverse charge, input-credit rules, composition returns, JSON for upload, cess, export and SEZ supplies, credit and debit notes, bill-of-supply wording. |
+| **What to verify** | (a) Which of these documents the entities we serve must produce, and from what turnover each becomes mandatory. (b) Whether "buyers without a GSTIN on the invoice" is the right test for the unregistered-buyer summary. (c) The HSN summary: the tax of a line is stored only when the invoice was saved under "Each tax line" (under the default the tax is worked out once per rate and cannot be split exactly by HSN), so its tax columns are empty for such invoices; is that acceptable? (d) That an invoice counts in the period of its own date and a reversal counts negatively in the period of the **reversal voucher's** date (the days the GST ledgers move). (e) The wording of the "Tax Invoice" and of the registers. |
+| **The one question** | Which GST returns and documents (GSTR-1, GSTR-3B, e-invoice, reverse charge) must the product produce, and from what turnover, and in what format? |
 
 ## Not a pair: the retention period
 

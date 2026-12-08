@@ -51,6 +51,11 @@ describe("companyCrumbs", () => {
     ]);
   });
 
+  it("names the GST settings and the GST working paper", () => {
+    expect(crumbs("/settings/gst").map((c) => c.label)).toEqual(["Sharma Traders", "Settings", "GST"]);
+    expect(crumbs("/reports/gst").map((c) => c.label)).toEqual(["Sharma Traders", "Reports", "GST working paper"]);
+  });
+
   it("keeps the plain Settings label outside the invoices and stock sections", () => {
     expect(crumbs("/settings").at(-1)).toEqual({ label: "Settings" });
   });

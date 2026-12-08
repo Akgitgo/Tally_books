@@ -131,6 +131,27 @@ export default async function CompanySettingsPage({ params }: { params: Promise<
         </Panel>
       ) : null}
 
+      {permissions.includes("vouchers.view") ? (
+        <Panel
+          id="gst-heading"
+          title="GST"
+          description="Your registration, the six ledgers tax is posted to and your tax rates. Not verified by a Chartered Accountant."
+          action={
+            <Link
+              href={`/companies/${profile.id}/settings/gst`}
+              className="text-primary focus-visible:ring-ring rounded-sm text-[13px] font-medium underline-offset-4 outline-none hover:underline focus-visible:ring-2"
+            >
+              Open GST settings
+            </Link>
+          }
+        >
+          <p className="text-muted-foreground px-5 py-4 text-[13px]">
+            Tax is charged only when the company is a Regular taxpayer with a GSTIN. Until then every invoice is a plain
+            invoice with no tax.
+          </p>
+        </Panel>
+      ) : null}
+
       {members ? (
         <section aria-labelledby="members-heading" className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">

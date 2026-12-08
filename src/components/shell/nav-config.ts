@@ -52,6 +52,7 @@ export const NAV_GROUPS: readonly NavGroupDef[] = [
       { path: "/members", label: "Members", icon: "user", needs: ["members.view"] },
       { path: "/roles", label: "Roles", icon: "shield", needs: ["roles.view"] },
       { path: "/audit", label: "Audit log", icon: "history", needs: ["audit.view"] },
+      { path: "/export", label: "Export books", icon: "download", needs: ["audit.view"] },
       { path: "/settings", label: "Settings", icon: "settings", needs: ["company.update", "company.view"] },
     ],
   },

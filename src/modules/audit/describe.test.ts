@@ -566,6 +566,16 @@ describe("the sentence for every action and record kind", () => {
     expect(sentenceOf(app("accounts.starter_chart_applied"))).toBe("Loaded the starter chart of accounts");
     expect(sentenceOf(app("invitation.link_issued", "invitations"))).toBe("Issued an invitation link");
     expect(sentenceOf(app("audit.exported", "audit_log"))).toBe("Exported the audit log to CSV");
+    expect(
+      sentenceOf(
+        rec({
+          source: "app",
+          action: "audit.exported",
+          entityType: "audit_log",
+          details: { scope: "company data export", files: "13", rows: "420" },
+        }),
+      ),
+    ).toBe("Exported a copy of the company's books (ZIP of CSV files)");
     expect(sentenceOf(app("report.viewed", "reports"))).toBe("Recorded the event report viewed");
     expect(sentenceOf(app("constructor.exported"))).toBe("Recorded the event constructor exported"); // not a prototype lookup
   });
@@ -864,5 +874,98 @@ describe("items and stock (D-064)", () => {
       rec({ entityType: "stock_movements", after: { posting_seq: 12, qty_in: "10.000", movement_date: "2026-12-01" } }),
     ).map((c) => c.key);
     expect(keys).toEqual(["movement_date", "qty_in"]);
+  });
+});
+
+describe("GST (D-065)", () => {
+  it("lists the GST records as filters, with plain labels", () => {
+    const labels: Readonly<Record<string, string>> = {
+      gst_registration: "GST registration",
+      gst_settings: "GST ledgers",
+      tax_rates: "Tax rates",
+      party_tax_details: "Party GSTIN and state",
+      invoice_tax_lines: "Invoice tax lines",
+    };
+    for (const [entity, label] of Object.entries(labels)) {
+      expect(ENTITY_FILTERS).toContain(entity);
+      expect(entityLabel(entity)).toBe(label);
+    }
+  });
+
+  it("says what happened to the registration, the ledgers and a party's details, in words", () => {
+    expect(sentenceOf(rec({ entityType: "gst_registration", after: { registration_type: "regular" } }))).toBe(
+      "Set the GST registration",
+    );
+    expect(
+      sentenceOf(
+        rec({
+          entityType: "gst_registration",
+          action: "update",
+          before: { registration_type: "regular" },
+          after: { registration_type: "composition" },
+        }),
+      ),
+    ).toBe("Changed the GST registration");
+    expect(sentenceOf(rec({ entityType: "gst_registration", action: "delete" }))).toBe("Removed the GST registration");
+    expect(sentenceOf(rec({ entityType: "gst_settings" }))).toBe("Chose the six GST ledgers");
+    expect(sentenceOf(rec({ entityType: "gst_settings", action: "update" }))).toBe("Changed the GST ledgers");
+    expect(sentenceOf(rec({ entityType: "gst_settings", action: "delete" }))).toBe("Removed the GST ledger settings");
+    expect(sentenceOf(rec({ entityType: "party_tax_details" }))).toBe("Set the GSTIN and state of a party");
+    expect(sentenceOf(rec({ entityType: "party_tax_details", action: "update" }))).toBe(
+      "Changed the GSTIN and state of a party",
+    );
+    expect(sentenceOf(rec({ entityType: "party_tax_details", action: "delete" }))).toBe(
+      "Removed the GSTIN and state of a party",
+    );
+  });
+
+  it("names a tax rate, and says when it is switched off or on", () => {
+    expect(sentenceOf(rec({ entityType: "tax_rates", after: { name: "GST 18%", rate_percent: "18.000" } }))).toBe(
+      "Created tax rate GST 18%",
+    );
+    expect(
+      sentenceOf(
+        rec({
+          entityType: "tax_rates",
+          action: "update",
+          before: { name: "GST 18%", is_active: true },
+          after: { name: "GST 18%", is_active: false },
+        }),
+      ),
+    ).toBe("Deactivated tax rate GST 18%");
+    expect(
+      sentenceOf(rec({ entityType: "tax_rates", action: "update", before: { name: "A" }, after: { name: "B" } })),
+    ).toBe("Changed tax rate B");
+    expect(sentenceOf(rec({ entityType: "tax_rates", action: "delete", before: { name: "Gone" } }))).toBe(
+      "Deleted tax rate Gone",
+    );
+  });
+
+  it("names the invoice a tax line belongs to", () => {
+    const base = { voucherType: "sales", voucherNumber: "INV-4" };
+    expect(sentenceOf(rec({ ...base, entityType: "invoice_tax_lines" }))).toBe(
+      "Added a tax line to sales invoice INV-4",
+    );
+    expect(sentenceOf(rec({ ...base, entityType: "invoice_tax_lines", action: "delete" }))).toBe(
+      "Removed a tax line from sales invoice INV-4",
+    );
+    expect(sentenceOf(rec({ voucherType: "purchase", entityType: "invoice_tax_lines" }))).toBe(
+      "Added a tax line to a draft purchase bill",
+    );
+  });
+
+  it("labels the GST fields and shows tax as money, never as a rounded number", () => {
+    expect(fieldLabel("invoices", "gst_taxed")).toBe("GST charged");
+    expect(fieldLabel("invoices", "place_of_supply")).toBe("Place of supply");
+    expect(fieldLabel("invoice_lines", "hsn_sac")).toBe("HSN/SAC");
+    expect(fieldLabel("gst_settings", "output_cgst_ledger_id")).toBe("Output CGST ledger");
+    expect(formatValue("cgst", "1234567.5")).toBe("12,34,567.50");
+    expect(formatValue("tax_total", "2250.00")).toBe("2,250.00");
+    expect(formatValue("taxable", "100000")).toBe("1,00,000.00");
+    expect(
+      fieldChanges(
+        rec({ entityType: "invoice_tax_lines", after: { rate_percent: "18.000", taxable: "1000.00", cgst: "90.00" } }),
+      ).map((c) => c.key),
+    ).toEqual(["cgst", "rate_percent", "taxable"]);
   });
 });

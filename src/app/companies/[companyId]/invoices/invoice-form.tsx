@@ -9,13 +9,17 @@ import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { controlClass } from "@/components/ui/input";
+import { decidePlace } from "@/lib/gst/place-of-supply";
+import { GST_STATES, gstStateLabel } from "@/lib/gst/states";
 import { KG_MESSAGES } from "@/lib/kg-errors";
+import type { TaxRounding } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { FormMessages } from "../../_components/form-ui";
 import { yearHint, type LedgerChoice, type YearChoice } from "../vouchers/entry-model";
 import { createRoundOffLedgerAction, discardInvoiceAction, saveInvoiceAction } from "./actions";
 import { InvoiceShortcutsHint } from "./invoice-hints";
 import { InvoiceLinesGrid } from "./invoice-lines-grid";
+import { InvoiceTaxSummary } from "./invoice-tax-summary";
 import {
   computeInvoiceTotals,
   emptyLine,
@@ -32,8 +36,10 @@ import {
   type InvoiceActionState,
   type InvoiceLineState,
   type ItemChoice,
+  type GstContext,
   type LineProblemText,
   type PartyChoice,
+  type TaxRateChoice,
 } from "./invoice-model";
 import { InvoiceTotalsBar } from "./invoice-totals-bar";
 import { PartyPicker } from "./party-picker";
@@ -73,6 +79,8 @@ export interface InvoiceFormProps {
     dueDate: string;
     partyReference: string;
     notes: string;
+    /** GST: the place of supply chosen on the saved draft (a two-digit state code); "" = the party's state, else the company's. */
+    placeOfSupply: string;
     lines: InvoiceLineState[];
   };
   parties: PartyChoice[];
@@ -87,6 +95,17 @@ export interface InvoiceFormProps {
   inventoryLedgerId: string | null;
   stockLedgersChosen: boolean;
   negativeStockAllowed: boolean;
+  /**
+   * GST (Phase 4; NOT CA-verified): `enabled` = the company is Regular with a GSTIN, so a line may carry a tax rate and the
+   * document a place of supply. Without it the form is exactly what it was before GST existed.
+   */
+  gst: {
+    enabled: boolean;
+    companyState: string | null;
+    ledgersChosen: boolean;
+    taxRounding: TaxRounding;
+    rates: TaxRateChoice[];
+  };
   years: YearChoice[];
   /** The company's Round Off ledger; `null` until chosen. */
   roundOff: { id: string; name: string; active: boolean } | null;
@@ -97,7 +116,19 @@ export interface InvoiceFormProps {
 }
 
 type Cell =
-  "party" | "date" | "dueDate" | "reference" | "notes" | "item" | "description" | "quantity" | "rate" | "ledger";
+  | "party"
+  | "date"
+  | "dueDate"
+  | "reference"
+  | "notes"
+  | "place"
+  | "item"
+  | "description"
+  | "quantity"
+  | "rate"
+  | "tax"
+  | "hsn"
+  | "ledger";
 type Intent = "save" | "post";
 
 /** The key of the row a focused element belongs to. */
@@ -129,6 +160,7 @@ export function InvoiceForm({
   inventoryLedgerId,
   stockLedgersChosen,
   negativeStockAllowed,
+  gst,
   years,
   roundOff,
   roundOffGroups,
@@ -145,6 +177,7 @@ export function InvoiceForm({
   const [dueDate, setDueDate] = useState(initial.dueDate);
   const [partyReference, setPartyReference] = useState(initial.partyReference);
   const [notes, setNotes] = useState(initial.notes);
+  const [placeOfSupply, setPlaceOfSupply] = useState(initial.placeOfSupply);
   const [lines, setLines] = useState<InvoiceLineState[]>(() => padRows(initial.lines, INITIAL_ROWS));
   const nextKey = useRef(Math.max(initial.lines.length, INITIAL_ROWS));
   const idempotencyKey = useRef<string | null>(null);
@@ -157,7 +190,20 @@ export function InvoiceForm({
   const [pending, startTransition] = useTransition();
   const [roundOffReady, setRoundOffReady] = useState(false);
 
-  const totals = computeInvoiceTotals(lines);
+  // GST: the place of supply (the one chosen, else the party's state, else the company's) decides CGST + SGST or IGST.
+  const partyState = parties.find((p) => p.id === partyId)?.gstState ?? null;
+  const decision =
+    gst.enabled && gst.companyState
+      ? decidePlace({ chosen: placeOfSupply, partyState, companyState: gst.companyState })
+      : null;
+  const gstContext: GstContext | null = decision
+    ? {
+        rateById: new Map(gst.rates.map((r) => [r.id, r.ratePercent])),
+        rounding: gst.taxRounding,
+        interstate: decision.interstate,
+      }
+    : null;
+  const totals = computeInvoiceTotals(lines, gstContext);
   // The Inventory ledger carries stock postings only: a plain line cannot use it (the database refuses it too).
   const lineLedgers = inventoryLedgerId ? ledgers.filter((l) => l.id !== inventoryLedgerId) : ledgers;
   const itemLineCount = lines.filter((l) => (l.itemId ?? "") !== "").length;
@@ -218,7 +264,8 @@ export function InvoiceForm({
   function selectItem(key: string, itemId: string) {
     touch();
     const item = items.find((i) => i.id === itemId);
-    setLines((current) => current.map((l) => (l.key === key ? { ...l, ...itemPatch(l, item, kind) } : l)));
+    const activeRates = gst.enabled ? new Set(gst.rates.map((r) => r.id)) : undefined;
+    setLines((current) => current.map((l) => (l.key === key ? { ...l, ...itemPatch(l, item, kind, activeRates) } : l)));
   }
 
   function addRow(): string | null {
@@ -274,6 +321,10 @@ export function InvoiceForm({
     if (cell === "item") return focusCell(key, "description");
     if (cell === "description") return focusCell(key, "quantity");
     if (cell === "quantity") return focusCell(key, "rate");
+    if (cell === "hsn") {
+      const hasLedger = formRef.current?.querySelector(`[data-line="${key}"][data-cell="ledger"]`) != null;
+      return hasLedger ? focusCell(key, "ledger") : goToNextRow(key);
+    }
     if (cell === "rate") {
       // A purchase line for an item has no ledger cell (the database posts it to Inventory): move on to the next row.
       const hasLedgerCell = formRef.current?.querySelector(`[data-line="${key}"][data-cell="ledger"]`) != null;
@@ -375,6 +426,7 @@ export function InvoiceForm({
         dueDate,
         partyReference,
         notes,
+        placeOfSupply: gst.enabled ? placeOfSupply : "",
         lines: prepared.lines,
         idempotencyKey: voucherId ? null : idempotencyKey.current,
       });
@@ -403,6 +455,7 @@ export function InvoiceForm({
   const dueId = `${uid}-due`;
   const referenceId = `${uid}-reference`;
   const notesId = `${uid}-notes`;
+  const placeId = `${uid}-place`;
   const saving = pending && intent === "save";
   const posting = pending && intent === "post";
   const noun = kind === "sales" ? "invoice" : "bill";
@@ -552,6 +605,42 @@ export function InvoiceForm({
           </div>
         </div>
 
+        {gst.enabled && decision ? (
+          <div className="grid gap-1 border-t px-3 py-3 sm:px-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] lg:items-end lg:gap-3">
+            <div className="space-y-1">
+              <label htmlFor={placeId} className="block text-xs font-medium">
+                Place of supply (GST)
+              </label>
+              <select
+                id={placeId}
+                data-cell="place"
+                value={placeOfSupply}
+                className={headerControl}
+                onChange={(event) => {
+                  touch();
+                  setPlaceOfSupply(event.target.value);
+                }}
+              >
+                <option value="">
+                  {partyState
+                    ? `The ${partyLabel.toLowerCase()}'s state (${gstStateLabel(partyState)})`
+                    : `Your company's state (${gstStateLabel(gst.companyState)})`}
+                </option>
+                {GST_STATES.map((s) => (
+                  <option key={s.code} value={s.code}>
+                    {s.code} {s.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <p className="text-muted-foreground text-xs" data-testid="place-of-supply-note">
+              {decision.interstate
+                ? `${gstStateLabel(decision.place)} is not your company's state: tax lines are charged as IGST at the full rate.`
+                : `${gstStateLabel(decision.place)} is your company's state: tax lines are charged as CGST and SGST at half the rate each.`}
+            </p>
+          </div>
+        ) : null}
+
         <InvoiceLinesGrid
           idPrefix={uid}
           kind={kind}
@@ -559,6 +648,8 @@ export function InvoiceForm({
           ledgers={lineLedgers}
           items={items}
           negativeStockAllowed={negativeStockAllowed}
+          showGst={gst.enabled}
+          taxRates={gst.rates}
           amounts={totals.amountByKey}
           showErrors={problems.length > 0}
           canRemove={lines.length > MIN_ROWS && !pending}
@@ -577,6 +668,17 @@ export function InvoiceForm({
           </Button>
           <InvoiceShortcutsHint canPost={canPost} />
         </div>
+
+        {gst.enabled && decision ? (
+          <InvoiceTaxSummary
+            companyId={companyId}
+            tax={totals.tax}
+            interstate={decision.interstate}
+            place={decision.place}
+            rounding={gst.taxRounding}
+            ledgersMissing={totals.tax !== null && !gst.ledgersChosen}
+          />
+        ) : null}
       </section>
 
       <div className="bg-background sticky bottom-0 z-20 -mx-1 space-y-2 px-1 pt-1 pb-2">
@@ -612,6 +714,17 @@ export function InvoiceForm({
             </Link>{" "}
             to choose the Inventory, cost of goods sold and adjustment ledgers. Lines with an item cannot be posted
             until they are chosen.
+          </p>
+        ) : null}
+        {state.token === "kg_gst_not_registered" ||
+        state.token === "kg_gst_ledgers_required" ||
+        state.token === "kg_tax_rate_inactive" ||
+        state.token === "kg_invalid_gst_ledger" ? (
+          <p className="text-sm">
+            <Link className="text-primary underline underline-offset-4" href={`/companies/${companyId}/settings/gst`}>
+              Open GST settings
+            </Link>{" "}
+            to set up the registration, the GST ledgers and the tax rates.
           </p>
         ) : null}
         {state.token === "kg_round_off_ledger_required" ? (

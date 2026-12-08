@@ -299,6 +299,114 @@ const TENANT_TABLES: Record<string, Entry> = {
       );
     },
   },
+  gst_registration: {
+    col: "company_id",
+    userScopedRows: 0,
+    seed: async (s, co) => {
+      await s.admin();
+      await s.c.query(
+        "INSERT INTO app.gst_registration (company_id, registration_type, gstin, state_code) VALUES ($1,'regular','27AAAAA0000A1Z5','27')",
+        [co],
+      );
+    },
+  },
+  gst_settings: {
+    col: "company_id",
+    userScopedRows: 0,
+    seed: async (s, co) => {
+      await s.admin();
+      const g = (
+        await s.c.query(
+          "INSERT INTO app.account_groups (company_id, name, nature) VALUES ($1,'Matrix GST group','liability') RETURNING id",
+          [co],
+        )
+      ).rows[0].id as string;
+      const ids: string[] = [];
+      for (const name of ["OCGST", "OSGST", "OIGST", "ICGST", "ISGST", "IIGST"]) {
+        ids.push(
+          (
+            await s.c.query("INSERT INTO app.ledgers (company_id, group_id, name) VALUES ($1,$2,$3) RETURNING id", [
+              co,
+              g,
+              `Matrix ${name}`,
+            ])
+          ).rows[0].id as string,
+        );
+      }
+      await s.c.query(
+        `INSERT INTO app.gst_settings (company_id, output_cgst_ledger_id, output_sgst_ledger_id, output_igst_ledger_id,
+                                       input_cgst_ledger_id, input_sgst_ledger_id, input_igst_ledger_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+        [co, ...ids],
+      );
+    },
+  },
+  tax_rates: {
+    col: "company_id",
+    userScopedRows: 0,
+    seed: async (s, co) => {
+      await s.admin();
+      await s.c.query("INSERT INTO app.tax_rates (company_id, name, rate_percent) VALUES ($1,'Matrix 18',18)", [co]);
+    },
+  },
+  party_tax_details: {
+    col: "company_id",
+    userScopedRows: 0,
+    seed: async (s, co) => {
+      await s.admin();
+      const g = (
+        await s.c.query(
+          "INSERT INTO app.account_groups (company_id, name, nature) VALUES ($1,'Matrix party group','asset') RETURNING id",
+          [co],
+        )
+      ).rows[0].id as string;
+      const l = (
+        await s.c.query(
+          "INSERT INTO app.ledgers (company_id, group_id, name, party_kind) VALUES ($1,$2,'Matrix GST customer','customer') RETURNING id",
+          [co, g],
+        )
+      ).rows[0].id as string;
+      await s.c.query(
+        "INSERT INTO app.party_tax_details (company_id, ledger_id, gstin, state_code) VALUES ($1,$2,'29AAAAA0000A1Z5','29')",
+        [co, l],
+      );
+    },
+  },
+  invoice_tax_lines: {
+    col: "company_id",
+    userScopedRows: 0,
+    seed: async (s, co) => {
+      await s.admin();
+      const g = (
+        await s.c.query(
+          "INSERT INTO app.account_groups (company_id, name, nature) VALUES ($1,'Matrix tax invoice group','asset') RETURNING id",
+          [co],
+        )
+      ).rows[0].id as string;
+      const l = (
+        await s.c.query(
+          "INSERT INTO app.ledgers (company_id, group_id, name, party_kind) VALUES ($1,$2,'Matrix tax customer','customer') RETURNING id",
+          [co, g],
+        )
+      ).rows[0].id as string;
+      const v = (
+        await s.c.query(
+          "INSERT INTO app.vouchers (company_id, voucher_type, voucher_date) VALUES ($1,'sales','2026-06-08') RETURNING id",
+          [co],
+        )
+      ).rows[0].id as string;
+      await s.c.query(
+        `INSERT INTO app.invoices (voucher_id, company_id, kind, party_ledger_id, subtotal, round_off, total, tax_total, gst_taxed,
+                                   place_of_supply, company_gstin, company_state, tax_rounding)
+         VALUES ($1,$2,'sales',$3,100.00,0.00,118.00,18.00,true,'27','27AAAAA0000A1Z5','27','invoice_total_only')`,
+        [v, co, l],
+      );
+      await s.c.query(
+        "INSERT INTO app.invoice_tax_lines (voucher_id, rate_percent, company_id, taxable, cgst, sgst, igst) VALUES ($1,18,$2,100.00,9.00,9.00,0.00)",
+        [v, co],
+      );
+    },
+  },
   stock_sequences: {
     col: "company_id",
     userScopedRows: 0,

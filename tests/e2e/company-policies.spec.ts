@@ -1,8 +1,8 @@
 /**
  * Company policies and the year-end alternative (D-061), end to end, production build, real Auth, real PostgreSQL.
  *   1. Settings > "Accounting policies": one radio group per two-option setting, each option with a plain explanation, a
- *      "Default" badge on the default, "Not verified by a Chartered Accountant" on every other option, "Not active yet" on
- *      the two GST settings nothing reads yet, the retention input with the CA's sentence; a Save per setting with a status
+ *      "Default" badge on the default, "Not verified by a Chartered Accountant" on every other option, no "Not active yet"
+ *      badge on any setting (the two GST settings became active in Phase 4, D-065), the retention input with the CA's sentence; a Save per setting with a status
  *      or an alert; a person without `company.update` sees the choices read-only.
  *   2. The year-end treatment "Close to reserves": the plain lock is gone, the year-end page shows the closing journal
  *      preview and a reserves ledger picker, ONE button posts the journal and locks the year, the journal is flagged
@@ -117,11 +117,11 @@ test.describe("company policies: the Settings panel", () => {
     }
     await expect(panel.getByText("Default", { exact: true })).toHaveCount(5);
     await expect(panel.getByText("Not verified by a Chartered Accountant")).toHaveCount(5);
-    // the year-end treatment and (since the stock phase, D-064) the two stock settings are active; the two GST settings are
-    // recorded and say when they will take effect
+    // all five settings are active: the year-end treatment, (since the stock phase, D-064) the two stock settings and
+    // (since the GST phase, D-065) the tax rounding and the GST scope, so none says "Not active yet"
     await expect(panel.getByText("Not active yet: takes effect when stock is built")).toHaveCount(0);
-    await expect(panel.getByText("Not active yet: takes effect when GST is built")).toHaveCount(2);
-    for (const active of ["Year-end treatment", "Stock valuation", "Negative stock"]) {
+    await expect(panel.getByText("Not active yet: takes effect when GST is built")).toHaveCount(0);
+    for (const active of ["Year-end treatment", "Tax rounding", "Stock valuation", "Negative stock", "GST scope"]) {
       await expect(panel.getByRole("group", { name: active }).getByText(/Not active yet/)).toHaveCount(0);
     }
     // the retention period and the CA's sentence

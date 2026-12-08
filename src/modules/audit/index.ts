@@ -4,7 +4,7 @@ import { withUser, type Tx } from "@/lib/db";
 import type { Permission } from "@/lib/permissions";
 import { readInCompany } from "@/lib/tenant.server";
 import { changedKeys, type AuditRecord } from "./describe";
-import { filterSummary, type AuditFilters, type AuditQuery } from "./query";
+import { filterSummary, parseAuditFilters, type AuditFilters, type AuditQuery } from "./query";
 import { readRetention, type Retention } from "./retention";
 
 /**
@@ -82,7 +82,7 @@ async function loadRows(tx: Tx, f: AuditFilters, cursor: string | null, limit: n
              a.before, a.after, a.details,
              CASE
                WHEN a.entity_type IN ('vouchers', 'invoices') THEN a.entity_id
-               WHEN a.entity_type IN ('voucher_lines', 'invoice_lines', 'stock_adjustment_lines', 'stock_movements')
+               WHEN a.entity_type IN ('voucher_lines', 'invoice_lines', 'invoice_tax_lines', 'stock_adjustment_lines', 'stock_movements')
                  THEN coalesce(a.after, a.before) ->> 'voucher_id'
                WHEN a.entity_type = 'voucher_reversals' THEN coalesce(a.after, a.before) ->> 'original_id'
              END AS voucher_ref
@@ -112,7 +112,7 @@ async function loadRows(tx: Tx, f: AuditFilters, cursor: string | null, limit: n
            v.number AS voucher_number, v.voucher_type,
            CASE WHEN (p.entity_type = 'vouchers' AND p.after ->> 'status' = 'posted') OR p.entity_type = 'voucher_reversals'
                 THEN (SELECT sum(l.debit)::text FROM app.voucher_lines l WHERE l.voucher_id = v.id
-                      AND (l.line_kind = 'normal' OR v.voucher_type = 'stock_adjustment'))
+                      AND (l.line_kind IN ('normal', 'tax') OR v.voucher_type = 'stock_adjustment'))
            END AS voucher_total
       FROM page p
       LEFT JOIN app.users u ON u.id = p.actor_user_id
@@ -194,6 +194,15 @@ export async function getAuditPage(
       permissions: [...permissions].sort(),
     };
   });
+}
+
+/**
+ * A chunk of the CURRENT company's whole log, newest first, older than `cursor` (`null` = from the newest), for the
+ * whole-company export (workstream G), which reads the history chunk by chunk inside its own company transaction. The
+ * same rows and the same redaction as the viewer; no filter; it records nothing (the export records its own event).
+ */
+export async function loadAuditChunk(tx: Tx, cursor: string | null, limit: number): Promise<AuditRecord[]> {
+  return loadRows(tx, parseAuditFilters({}), cursor, limit);
 }
 
 export type AuditExport = { kind: "rows"; rows: AuditRecord[] } | { kind: "too_many" };

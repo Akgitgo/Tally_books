@@ -112,6 +112,21 @@ export const KG_MESSAGES = {
   kg_item_inactive: "An item in this document is inactive. Choose an active item or re-activate it first.",
   kg_item_in_use: "That item already has stock history, so its unit cannot be changed.",
   kg_invalid_unit: "A unit is 1 to 10 characters without control characters (for example pcs, kg or box).",
+  // GST on invoices and bills (Phase 4). Working rules, not CA-verified.
+  kg_invalid_registration: "Choose Regular, Composition or Unregistered as the GST registration type.",
+  kg_invalid_state: "Choose a state or union territory from the list (a two-digit GST state code).",
+  kg_invalid_gstin:
+    "A GSTIN is 15 characters in the GSTIN pattern, and its first two digits must be the state code you chose. The check digit is not verified here.",
+  kg_invalid_tax_rate:
+    "A tax rate needs a name of 1 to 40 characters and a percentage from 0 to 100 (up to 3 decimals).",
+  kg_tax_rate_inactive: "A tax rate in this document is inactive. Choose an active rate or re-activate it first.",
+  kg_invalid_hsn: "An HSN or SAC code is 4, 6 or 8 digits.",
+  kg_gst_not_registered:
+    "This company is not set up to charge GST. Set the registration to Regular with a GSTIN (Settings, GST), or remove the tax rates from the lines.",
+  kg_gst_ledgers_required:
+    "Choose this company's GST ledgers first (Settings, GST: output CGST, SGST and IGST, and input CGST, SGST and IGST), then try again.",
+  kg_invalid_gst_ledger:
+    "Output GST ledgers must be active liability ledgers and input GST ledgers active asset ledgers, all six different from each other.",
 } as const;
 
 export type KgToken = keyof typeof KG_MESSAGES;

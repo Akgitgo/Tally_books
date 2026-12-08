@@ -348,6 +348,16 @@ async function trialBalanceSums(tx: Tx, period: Period): Promise<{ groups: TbGro
   return { groups, ledgers };
 }
 
+/**
+ * The Trial Balance of a period inside a company transaction the CALLER already opened and verified (the whole-company
+ * export reads every file from one transaction, so all of them show the same moment). The caller must have checked
+ * `vouchers.view` and `accounts.view`; the builder and the SQL are the ones `getTrialBalance` uses.
+ */
+export async function trialBalanceInTransaction(tx: Tx, period: Period): Promise<TrialBalance> {
+  const { groups, ledgers } = await trialBalanceSums(tx, period);
+  return buildTrialBalance(period, groups, ledgers);
+}
+
 /** `{ from, to }` for a period, or `{ asOn }` for everything up to and including a date (no opening column then). */
 export type TrialBalanceInput = { from: unknown; to: unknown } | { asOn: unknown };
 

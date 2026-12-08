@@ -192,6 +192,11 @@ export const ENTITY_LABELS: Readonly<Record<string, string>> = {
   stock_movements: "Stock movements",
   stock_adjustment_lines: "Stock adjustment lines",
   company_policies: "Company policies",
+  gst_registration: "GST registration",
+  gst_settings: "GST ledgers",
+  tax_rates: "Tax rates",
+  party_tax_details: "Party GSTIN and state",
+  invoice_tax_lines: "Invoice tax lines",
 };
 
 export function entityLabel(entityType: string): string {
@@ -295,6 +300,29 @@ const FIELD_LABELS: Readonly<Record<string, string>> = {
   qty_out: "Quantity out",
   value_in: "Value in",
   value_out: "Value out",
+  registration_type: "GST registration type",
+  gstin: "GSTIN",
+  state_code: "State code",
+  rate_percent: "Rate (%)",
+  tax_rate_percent: "Tax rate (%)",
+  taxable: "Taxable value",
+  cgst: "CGST",
+  sgst: "SGST",
+  igst: "IGST",
+  tax_total: "Tax",
+  gst_taxed: "GST charged",
+  place_of_supply: "Place of supply",
+  hsn_sac: "HSN/SAC",
+  company_gstin: "Company GSTIN",
+  company_state: "Company state",
+  party_gstin: "Party GSTIN",
+  party_state: "Party state",
+  output_cgst_ledger_id: "Output CGST ledger",
+  output_sgst_ledger_id: "Output SGST ledger",
+  output_igst_ledger_id: "Output IGST ledger",
+  input_cgst_ledger_id: "Input CGST ledger",
+  input_sgst_ledger_id: "Input SGST ledger",
+  input_igst_ledger_id: "Input IGST ledger",
   prefix: "Prefix",
   min_digits: "Minimum digits",
   permissions: "Permissions",
@@ -339,6 +367,11 @@ const MONEY_KEYS = new Set([
   "value",
   "value_in",
   "value_out",
+  "taxable",
+  "cgst",
+  "sgst",
+  "igst",
+  "tax_total",
 ]);
 const TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/;
 const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -695,6 +728,38 @@ function triggerSentence(rec: AuditRecord): string {
           ? `Removed a line from ${where}`
           : `Changed a line of ${where}`;
     }
+    case "gst_registration":
+      return created
+        ? "Set the GST registration"
+        : removed
+          ? "Removed the GST registration"
+          : "Changed the GST registration";
+    case "gst_settings":
+      return created
+        ? "Chose the six GST ledgers"
+        : removed
+          ? "Removed the GST ledger settings"
+          : "Changed the GST ledgers";
+    case "tax_rates": {
+      const name = field(rec, "name");
+      if (created) return named("Created tax rate", name);
+      if (removed) return named("Deleted tax rate", name);
+      return togglePhrase(b.is_active, a.is_active, "tax rate", name) ?? named("Changed tax rate", name);
+    }
+    case "party_tax_details":
+      return created
+        ? "Set the GSTIN and state of a party"
+        : removed
+          ? "Removed the GSTIN and state of a party"
+          : "Changed the GSTIN and state of a party";
+    case "invoice_tax_lines": {
+      const where = targetOf(rec);
+      return created
+        ? `Added a tax line to ${where}`
+        : removed
+          ? `Removed a tax line from ${where}`
+          : `Changed a tax line of ${where}`;
+    }
     case "company_policies": {
       if (created) return "Created the company policies";
       if (removed) return "Removed the company policies";
@@ -732,6 +797,10 @@ const APP_SENTENCES: Readonly<Record<string, string>> = {
 };
 
 function appSentence(rec: AuditRecord): string {
+  // The company data export (src/modules/company-export) records `audit.exported` too, with this scope in its details.
+  if (rec.action === "audit.exported" && rec.details?.scope === "company data export") {
+    return "Exported a copy of the company's books (ZIP of CSV files)";
+  }
   if (Object.hasOwn(APP_SENTENCES, rec.action)) return APP_SENTENCES[rec.action] ?? humanize(rec.action);
   return `Recorded the event ${humanize(rec.action).toLowerCase()}`;
 }

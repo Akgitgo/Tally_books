@@ -1,0 +1,582 @@
+/**
+ * The CSV files of the whole-company export (D-063), as rows (pure: `@/lib/csv` turns them into bytes). The same two rules
+ * as every other export of the application:
+ *  - an amount or a quantity is the system's decimal TEXT written as a number cell (`csvAmount`), exactly as stored (two
+ *    decimals for money, three for quantities, never rounded and never a JavaScript number);
+ *  - everything a person typed (names, narrations, notes, voucher numbers) is a TEXT cell, so a cell that starts with `=`,
+ *    `+`, `-`, `@`, a tab or a carriage return gets a leading apostrophe when the file is written (spreadsheet formula
+ *    guard). That apostrophe is the only change made to a typed value; the manifest says so.
+ *
+ * Every file starts with a header row. Posted, draft and discarded vouchers are all exported and marked by the Status
+ * column; only the trial balance reads posted vouchers alone (and says so in its description).
+ */
+import { csvAmount, type CsvCell } from "@/lib/csv";
+import { CHOICE_KEYS, choiceDefinition, choiceValue, NOT_VERIFIED_NOTE, RETENTION_SENTENCE } from "@/modules/policies";
+import { trialBalanceCsv } from "@/modules/reports";
+import { trialBalanceFileName } from "./limits";
+import type { ExportData } from "./types";
+
+export interface ExportFile {
+  readonly name: string;
+  /** One plain sentence for the manifest and the README. */
+  readonly description: string;
+  /** Header row first. */
+  readonly rows: CsvCell[][];
+}
+
+const EMAIL_LIKE = /[^\s@]+@[^\s@]+\.[^\s@]+/;
+const yesNo = (value: boolean): string => (value ? "Yes" : "No");
+/** A decimal text as a number cell, or an empty cell when the value is absent. */
+const num = (text: string | null): CsvCell => (text === null ? "" : csvAmount(text));
+
+/**
+ * A person as a NAME: the name as recorded, with spaces tidied; `""` when no person is recorded (the system); a fixed
+ * words when the person is known but has no usable name, and when the "name" is an e-mail address (an e-mail address is
+ * never exported, even if someone typed one as their name).
+ */
+export function personName(raw: string | null): string {
+  if (raw === null) return "";
+  const name = raw
+    .replace(/[\p{Cc}\p{Cf}]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (name === "") return "(no name recorded)";
+  if (EMAIL_LIKE.test(name)) return "(name hidden: it looks like an e-mail address)";
+  return Array.from(name).slice(0, 120).join("");
+}
+
+/* ------------------------------------------------------------------------------------------------------------ */
+/* One builder per file                                                                                             */
+/* ------------------------------------------------------------------------------------------------------------ */
+
+export function companyRows(data: ExportData): CsvCell[][] {
+  const { company, policies } = data;
+  const rows: CsvCell[][] = [["Section", "Setting", "Value", "Note"]];
+  rows.push(["Company", "Name", company.name, ""]);
+  rows.push(["Company", "Legal name", company.legalName, ""]);
+  rows.push(["Company", "Base currency", company.baseCurrency, ""]);
+  rows.push(["Company", "Financial year starts in month", String(company.fyStartMonth), "1 = January, 4 = April"]);
+  rows.push(["Company", "Books begin on", company.booksBeginDate, ""]);
+  rows.push(["Company", "Active", yesNo(company.isActive), ""]);
+  rows.push(["Company", "Created at (IST)", company.createdAtIst, ""]);
+  for (const key of CHOICE_KEYS) {
+    const definition = choiceDefinition(key);
+    const value = choiceValue(policies, key);
+    const option = definition.options.find((o) => o.value === value);
+    const notes = [
+      option ? option.label : "",
+      option && !option.isDefault ? NOT_VERIFIED_NOTE : "",
+      definition.active ? "" : (definition.inactiveNote ?? "Not active yet"),
+    ].filter((note) => note !== "");
+    rows.push(["Policy", definition.title, value, notes.join(". ")]);
+  }
+  rows.push(["Policy", "Retention period (years)", String(policies.retentionYears), RETENTION_SENTENCE]);
+  return rows;
+}
+
+export function yearRows(data: ExportData): CsvCell[][] {
+  const rows: CsvCell[][] = [
+    [
+      "Id",
+      "Label",
+      "Start date",
+      "End date",
+      "State",
+      "State reason",
+      "State changed at (IST)",
+      "State changed by",
+      "Audit report issued on",
+      "Keep records until",
+    ],
+  ];
+  for (const y of data.years) {
+    rows.push([
+      y.id,
+      y.label,
+      y.startDate,
+      y.endDate,
+      y.status,
+      y.statusReason,
+      y.statusChangedAtIst,
+      personName(y.statusChangedBy),
+      y.auditReportIssuedOn,
+      y.keepUntil,
+    ]);
+  }
+  return rows;
+}
+
+export function groupRows(data: ExportData): CsvCell[][] {
+  const rows: CsvCell[][] = [
+    ["Id", "Parent group id", "Group", "Path", "Nature", "System group", "Active", "Created at (IST)", "Created by"],
+  ];
+  for (const g of data.groups) {
+    rows.push([
+      g.id,
+      g.parentId,
+      g.name,
+      g.path,
+      g.nature,
+      yesNo(g.isSystem),
+      yesNo(g.isActive),
+      g.createdAtIst,
+      personName(g.createdBy),
+    ]);
+  }
+  return rows;
+}
+
+export function ledgerRows(data: ExportData): CsvCell[][] {
+  const rows: CsvCell[][] = [
+    [
+      "Id",
+      "Group id",
+      "Group path",
+      "Name",
+      "Code",
+      "Description",
+      "Party kind",
+      "Active",
+      "Created at (IST)",
+      "Created by",
+    ],
+  ];
+  for (const l of data.ledgers) {
+    rows.push([
+      l.id,
+      l.groupId,
+      l.groupPath,
+      l.name,
+      l.code,
+      l.description,
+      l.partyKind,
+      yesNo(l.isActive),
+      l.createdAtIst,
+      personName(l.createdBy),
+    ]);
+  }
+  return rows;
+}
+
+/** The parties are the ledgers marked as a customer or a supplier (a view over the ledgers, not a separate list). */
+export function partyRows(data: ExportData): CsvCell[][] {
+  const rows: CsvCell[][] = [["Ledger id", "Name", "Kind", "Code", "Group path", "Active"]];
+  for (const l of data.ledgers) {
+    if (l.partyKind === null) continue;
+    rows.push([l.id, l.name, l.partyKind, l.code, l.groupPath, yesNo(l.isActive)]);
+  }
+  return rows;
+}
+
+export function openingBalanceRows(data: ExportData): CsvCell[][] {
+  const rows: CsvCell[][] = [
+    [
+      "Financial year",
+      "Voucher id",
+      "Voucher number",
+      "Voucher status",
+      "Voucher date",
+      "Reversed",
+      "Ledger id",
+      "Ledger",
+      "Debit",
+      "Credit",
+    ],
+  ];
+  for (const o of data.openingBalances) {
+    rows.push([
+      o.yearLabel,
+      o.voucherId,
+      o.voucherNumber,
+      o.voucherStatus,
+      o.voucherDate,
+      yesNo(o.reversed),
+      o.ledgerId,
+      o.ledgerName,
+      csvAmount(o.debit),
+      csvAmount(o.credit),
+    ]);
+  }
+  return rows;
+}
+
+export function voucherRows(data: ExportData): CsvCell[][] {
+  const rows: CsvCell[][] = [
+    [
+      "Id",
+      "Type",
+      "Number",
+      "Date",
+      "Financial year",
+      "Status",
+      "Narration",
+      "Replaces voucher id",
+      "Reverses voucher id",
+      "Reversed by voucher id",
+      "Reversal reason",
+      "Reversed at (IST)",
+      "Reversed by",
+      "Year-end closing journal",
+      "Created at (IST)",
+      "Created by",
+      "Posted at (IST)",
+      "Posted by",
+      "Discarded at (IST)",
+      "Discarded by",
+    ],
+  ];
+  for (const v of data.vouchers) {
+    rows.push([
+      v.id,
+      v.type,
+      v.number,
+      v.date,
+      v.yearLabel,
+      v.status,
+      v.narration,
+      v.replacesId,
+      v.reversesId,
+      v.reversedById,
+      v.reversalReason,
+      v.reversedAtIst,
+      personName(v.reversedBy),
+      yesNo(v.isYearEndClosing),
+      v.createdAtIst,
+      personName(v.createdBy),
+      v.postedAtIst,
+      personName(v.postedBy),
+      v.discardedAtIst,
+      personName(v.discardedBy),
+    ]);
+  }
+  return rows;
+}
+
+export function voucherLineRows(data: ExportData): CsvCell[][] {
+  const rows: CsvCell[][] = [
+    [
+      "Voucher id",
+      "Voucher number",
+      "Voucher type",
+      "Voucher date",
+      "Voucher status",
+      "Line",
+      "Ledger id",
+      "Ledger",
+      "Debit",
+      "Credit",
+      "Line kind",
+      "Line narration",
+    ],
+  ];
+  for (const l of data.voucherLines) {
+    rows.push([
+      l.voucherId,
+      l.voucherNumber,
+      l.voucherType,
+      l.voucherDate,
+      l.voucherStatus,
+      String(l.lineNo),
+      l.ledgerId,
+      l.ledgerName,
+      csvAmount(l.debit),
+      csvAmount(l.credit),
+      l.lineKind,
+      l.narration,
+    ]);
+  }
+  return rows;
+}
+
+export function invoiceRows(data: ExportData): CsvCell[][] {
+  const rows: CsvCell[][] = [
+    [
+      "Voucher id",
+      "Kind",
+      "Number",
+      "Date",
+      "Status",
+      "Party ledger id",
+      "Party",
+      "Due date",
+      "Party reference",
+      "Notes",
+      "Subtotal",
+      "Round off",
+      "Total",
+    ],
+  ];
+  for (const i of data.invoices) {
+    rows.push([
+      i.voucherId,
+      i.kind,
+      i.number,
+      i.date,
+      i.status,
+      i.partyId,
+      i.partyName,
+      i.dueDate,
+      i.partyReference,
+      i.notes,
+      csvAmount(i.subtotal),
+      csvAmount(i.roundOff),
+      csvAmount(i.total),
+    ]);
+  }
+  return rows;
+}
+
+export function invoiceLineRows(data: ExportData): CsvCell[][] {
+  const rows: CsvCell[][] = [
+    [
+      "Voucher id",
+      "Invoice number",
+      "Kind",
+      "Line",
+      "Description",
+      "Item id",
+      "Item",
+      "Quantity",
+      "Rate",
+      "Amount",
+      "Ledger id",
+      "Ledger",
+    ],
+  ];
+  for (const l of data.invoiceLines) {
+    rows.push([
+      l.voucherId,
+      l.invoiceNumber,
+      l.kind,
+      String(l.lineNo),
+      l.description,
+      l.itemId,
+      l.itemName,
+      csvAmount(l.quantity),
+      csvAmount(l.rate),
+      csvAmount(l.amount),
+      l.ledgerId,
+      l.ledgerName,
+    ]);
+  }
+  return rows;
+}
+
+export function itemRows(data: ExportData): CsvCell[][] {
+  const rows: CsvCell[][] = [
+    [
+      "Id",
+      "Name",
+      "Code",
+      "Unit",
+      "Active",
+      "Default sale rate",
+      "Default purchase rate",
+      "Quantity on hand",
+      "Stock value",
+      "Created at (IST)",
+      "Created by",
+    ],
+  ];
+  for (const i of data.items) {
+    rows.push([
+      i.id,
+      i.name,
+      i.code,
+      i.unit,
+      yesNo(i.isActive),
+      num(i.saleRate),
+      num(i.purchaseRate),
+      csvAmount(i.onHand),
+      csvAmount(i.stockValue),
+      i.createdAtIst,
+      personName(i.createdBy),
+    ]);
+  }
+  return rows;
+}
+
+export function movementRows(data: ExportData): CsvCell[][] {
+  const rows: CsvCell[][] = [
+    [
+      "Posting order",
+      "Id",
+      "Date",
+      "Item id",
+      "Item",
+      "Voucher id",
+      "Voucher number",
+      "Voucher type",
+      "Line",
+      "Type",
+      "Quantity in",
+      "Quantity out",
+      "Value in",
+      "Value out",
+      "Reverses movement id",
+      "Recorded at (IST)",
+    ],
+  ];
+  for (const m of data.movements) {
+    rows.push([
+      m.postingSeq,
+      m.id,
+      m.date,
+      m.itemId,
+      m.itemName,
+      m.voucherId,
+      m.voucherNumber,
+      m.voucherType,
+      String(m.lineNo),
+      m.type,
+      csvAmount(m.qtyIn),
+      csvAmount(m.qtyOut),
+      csvAmount(m.valueIn),
+      csvAmount(m.valueOut),
+      m.reversesId,
+      m.recordedAtIst,
+    ]);
+  }
+  return rows;
+}
+
+export function adjustmentLineRows(data: ExportData): CsvCell[][] {
+  const rows: CsvCell[][] = [
+    [
+      "Voucher id",
+      "Voucher number",
+      "Voucher status",
+      "Voucher date",
+      "Line",
+      "Item id",
+      "Item",
+      "Direction",
+      "Quantity",
+      "Value",
+      "Reason",
+    ],
+  ];
+  for (const a of data.adjustmentLines) {
+    rows.push([
+      a.voucherId,
+      a.voucherNumber,
+      a.voucherStatus,
+      a.voucherDate,
+      String(a.lineNo),
+      a.itemId,
+      a.itemName,
+      a.direction,
+      csvAmount(a.quantity),
+      num(a.value),
+      a.reason,
+    ]);
+  }
+  return rows;
+}
+
+/** Names, roles and state only: no e-mail address and no user id (they are not needed to read the books). */
+export function memberRows(data: ExportData): CsvCell[][] {
+  const rows: CsvCell[][] = [["Name", "Role", "Status", "Added on (IST)"]];
+  for (const m of data.members) rows.push([personName(m.name ?? ""), m.role, m.status, m.addedAtIst]);
+  return rows;
+}
+
+/* ------------------------------------------------------------------------------------------------------------ */
+/* All files, in the order they are listed                                                                           */
+/* ------------------------------------------------------------------------------------------------------------ */
+
+/** Every CSV file of the export, in a fixed order, with its description. The row count of a file is `rows.length - 1`. */
+export function buildExportFiles(data: ExportData): ExportFile[] {
+  const files: ExportFile[] = [
+    {
+      name: "company.csv",
+      description: "The company profile and its policies (settings and the retention period).",
+      rows: companyRows(data),
+    },
+    {
+      name: "financial_years.csv",
+      description:
+        "Every financial year with its state, the date the audit report was issued and the date until which the records are to be kept, as recorded.",
+      rows: yearRows(data),
+    },
+    {
+      name: "ledger_groups.csv",
+      description: "The account groups (the chart of accounts, groups).",
+      rows: groupRows(data),
+    },
+    {
+      name: "ledgers.csv",
+      description: "The ledgers (the chart of accounts, accounts). Amounts are in the vouchers.",
+      rows: ledgerRows(data),
+    },
+    {
+      name: "parties.csv",
+      description: "The customers and suppliers: ledgers marked as a party.",
+      rows: partyRows(data),
+    },
+    {
+      name: "opening_balances.csv",
+      description:
+        "The lines of the opening-balances journals (a journal dated on the first day of a financial year, narrated 'Opening balances'). They are ordinary vouchers and are also in vouchers.csv and voucher_lines.csv.",
+      rows: openingBalanceRows(data),
+    },
+    {
+      name: "vouchers.csv",
+      description:
+        "Every voucher of every type with its number, date, status (draft, posted or discarded), narration, reversal and replacement links, and who created and posted it and when.",
+      rows: voucherRows(data),
+    },
+    {
+      name: "voucher_lines.csv",
+      description:
+        "Every posting line of every voucher (debit and credit per ledger). Lines of draft and discarded vouchers are included and marked by the voucher status.",
+      rows: voucherLineRows(data),
+    },
+    {
+      name: "invoices.csv",
+      description: "Sales invoices and purchase bills (one row each), including drafts.",
+      rows: invoiceRows(data),
+    },
+    { name: "invoice_lines.csv", description: "The lines of every invoice and bill.", rows: invoiceLineRows(data) },
+    {
+      name: "items.csv",
+      description: "The items, with the quantity on hand and stock value as the application holds them.",
+      rows: itemRows(data),
+    },
+    {
+      name: "stock_movements.csv",
+      description:
+        "The stock ledger: every stock movement in posting order (posted vouchers only; drafts move no stock).",
+      rows: movementRows(data),
+    },
+    {
+      name: "stock_adjustment_lines.csv",
+      description: "The lines of stock adjustment vouchers (opening stock, count differences), including drafts.",
+      rows: adjustmentLineRows(data),
+    },
+  ];
+  const taken = new Set(files.map((f) => f.name));
+  for (const tb of data.trialBalances) {
+    const name = trialBalanceFileName(tb.yearLabel, taken);
+    taken.add(name);
+    files.push({
+      name,
+      description: `Trial balance of financial year ${tb.yearLabel} (${tb.startDate} to ${tb.endDate}). Posted vouchers only: drafts and discarded vouchers are not counted.`,
+      rows: trialBalanceCsv(tb.report),
+    });
+  }
+  files.push(
+    {
+      name: "audit_log.csv",
+      description:
+        "The audit trail, whole history, newest first: when (India time and UTC), who, what, the record kind, the amount and the voucher number. Before and after values of each change are not in this layout.",
+      rows: data.auditCsv,
+    },
+    {
+      name: "members.csv",
+      description: "The people with access to the company: name, role and state. No e-mail addresses.",
+      rows: memberRows(data),
+    },
+  );
+  return files;
+}
