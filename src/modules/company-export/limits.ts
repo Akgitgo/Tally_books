@@ -1,12 +1,18 @@
 /**
  * The size limits of the whole-company export and the names of its files (pure; unit-tested).
  *
- * WHY THESE CAPS. The export is built in memory inside ONE database transaction (all files from the same moment) and the
- * database boundary gives a transaction 20 seconds (`src/lib/db/context.server.ts`). 200,000 rows in any one file and
- * 100 MB of CSV in total are far above a small company's books (a few thousand vouchers a year) and keep the work well
- * inside that time and a few hundred megabytes of memory. Beyond a cap the export is REFUSED with a fixed message (the
- * person is told to contact the administrator); it is never cut short and never times out silently. Streaming and
- * scheduled exports for large companies are a hosted-phase item.
+ * WHY THESE CAPS. The files are read in ONE database transaction (`REPEATABLE READ, READ ONLY`: all files from the same
+ * moment), which the database boundary limits to 20 seconds, with 15 seconds for any one statement
+ * (`src/lib/db/context.server.ts`); those limits are the same for the export as for every other request and are NOT raised for
+ * it. The CSV files, the manifest and the ZIP are then built in memory, outside any transaction. 200,000 rows in any one file
+ * and 100 MB of CSV in total are far above a small company's books (a few thousand vouchers a year) and keep the read well
+ * inside that time and a few hundred megabytes of memory (the measured figures are in `docs/performance-baseline.md`
+ * section 15). Beyond a cap the export is REFUSED with a fixed message (the person is told to contact the administrator);
+ * it is never cut short and never times out silently. The row cap is checked FIRST, from counts that stop at one row above
+ * it, so a company beyond it is refused after one cheap statement rather than after reading it. The audit trail reaches the
+ * cap first: the seeded companies of the measurement hold 2.27 audit rows per voucher line, so the cap of 200,000 audit rows stands
+ * in for a company of about 88,000 voucher lines (a company that edits and reverses more has fewer lines per audit row). Streaming, background and scheduled exports for larger
+ * companies are a hosted-phase item.
  */
 
 /** The `scope` of the `audit.exported` event this export records (filter summary, never any data); the page finds the last one by it. */
@@ -16,10 +22,13 @@ export const EXPORT_SCOPE = "company data export";
 export const MAX_ROWS_PER_FILE = 200_000;
 /** The most bytes of CSV in the whole bundle, before the ZIP headers. */
 export const MAX_BUNDLE_BYTES = 100 * 1024 * 1024;
-/** The audit trail is read this many rows at a time and turned into text at once, so its heavy JSON images are never all in memory. */
-export const AUDIT_CHUNK_ROWS = 5_000;
-/** The bundle is read again up to this many times when the books change while it is being read. */
-export const MAX_ATTEMPTS = 3;
+/**
+ * The audit trail is read this many rows at a time, as one text value per chunk (about 370 bytes a row, so about 3.7 MB a chunk),
+ * and the next chunk is asked for while this one is turned into CSV rows. Measured on the 50,000-line company (4 runs each, wall
+ * time of the whole export): 5,000 rows 5.8 to 6.4 s, 10,000 rows 5.5 to 6.1 s, 20,000 rows 5.8 to 6.5 s, 40,000 rows 5.8 to 6.5 s
+ * (the differences are about the size of the run-to-run noise; 10,000 was the best and keeps a chunk's statement under 0.3 s).
+ */
+export const AUDIT_CHUNK_ROWS = 10_000;
 
 /** True when a file of `rows` data rows is within the cap. */
 export const withinRowCap = (rows: number): boolean => Number.isInteger(rows) && rows >= 0 && rows <= MAX_ROWS_PER_FILE;

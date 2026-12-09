@@ -300,3 +300,8 @@ Pages and Server Actions under `src/app/**` (login, logout, signup, forgot-passw
 - Anything that needs the owner's or the CA's decision: SD-02, SD-13 (owner), R-2, the CA's written confirmation of the audit-trail rule and retention (CA-01, CA-13), DPDP (CA-10).
 
 *End of the builder self-review. It does not replace an independent penetration test, which should be commissioned before any production launch.*
+
+## Update 2026-12-09 (after D-072 and D-071)
+
+- **G-10 (export completeness and cost):** reduced, not closed. The whole-company export now reads one `REPEATABLE READ, READ ONLY` snapshot, no longer fails from about 50,000 voucher lines (13.6 s to 5.8 s at 50,093 lines; 85,076 lines complete in 11.2 s; 200,001 refused early), and its audit file is read through a lean statement proven equal to the audit page's rows (D-072). Still open: the cap of about 88,000 voucher lines (Q-011), the whole bundle in memory (about 720 MB of process growth at 85,000 lines in a fresh process), the per-process guard, background or scheduled exports.
+- **New code reviewed by the lead:** the `{ snapshot: true }` option on the database boundary (`src/lib/db/context.server.ts`): it only adds `REPEATABLE READ, READ ONLY`; verification, tenant context, guarded entry points and limits are unchanged, so it can only make a transaction more restrictive. The hosted backup tool (D-071, `scripts/hosted/`): the connection string is read only from `KHATA_HOSTED_BACKUP_URL`, is not passed as a command-line argument, is scrubbed from error text, and a `--confirm-host` latch must match; the server certificate is NOT verified (`sslmode=require`) and the `.kgbak` format has had no independent cryptographic review.

@@ -4,7 +4,7 @@ import { withUser, type Tx } from "@/lib/db";
 import type { Permission } from "@/lib/permissions";
 import { readInCompany } from "@/lib/tenant.server";
 import { changedKeys, type AuditRecord } from "./describe";
-import { filterSummary, parseAuditFilters, type AuditFilters, type AuditQuery } from "./query";
+import { filterSummary, type AuditFilters, type AuditQuery } from "./query";
 import { readRetention, type Retention } from "./retention";
 
 /**
@@ -23,7 +23,8 @@ export {
   type AuditRecord,
   type DescribedEvent,
 } from "./describe";
-export { AUDIT_CSV_HEADER, auditCsvRows } from "./csv";
+export { AUDIT_CSV_HEADER, auditCsvRow, auditCsvRows } from "./csv";
+export { readAuditCsvRows } from "./export-read";
 export { ACTION_FILTERS, ENTITY_FILTERS, entityLabel } from "./describe";
 export {
   filterParams,
@@ -208,15 +209,6 @@ export async function getAuditPage(
       permissions: [...permissions].sort(),
     };
   });
-}
-
-/**
- * A chunk of the CURRENT company's whole log, newest first, older than `cursor` (`null` = from the newest), for the
- * whole-company export (workstream G), which reads the history chunk by chunk inside its own company transaction. The
- * same rows and the same redaction as the viewer; no filter; it records nothing (the export records its own event).
- */
-export async function loadAuditChunk(tx: Tx, cursor: string | null, limit: number): Promise<AuditRecord[]> {
-  return loadRows(tx, parseAuditFilters({}), cursor, limit);
 }
 
 export type AuditExport = { kind: "rows"; rows: AuditRecord[] } | { kind: "too_many" };

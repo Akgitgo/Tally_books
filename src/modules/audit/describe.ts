@@ -859,14 +859,29 @@ export function sentenceOf(rec: AuditRecord): string {
   }
 }
 
-export function describeEvent(rec: AuditRecord): DescribedEvent {
-  const changes = fieldChanges(rec);
+/** What a CSV row shows of an event: the sentence, the amount, the voucher number and who did it. */
+export type CsvFacts = Pick<DescribedEvent, "sentence" | "amount" | "voucherNumber" | "who">;
+
+/**
+ * The four facts the audit CSVs print (the audit page's file and the whole-company export). The same functions `describeEvent`
+ * uses, without the field-by-field `changes` and `summary` that only the page's expanded details show: those cost about four
+ * times as much as the four facts together (measured: 40 of 51 microseconds a row) and no CSV column carries them. The one
+ * exception is a company-policy row, whose sentence is built from its changed fields and still is.
+ */
+export function describeForCsv(rec: AuditRecord): CsvFacts {
   return {
     sentence: sentenceOf(rec),
-    code: `${rec.entityType} ${rec.action}`,
     amount: extractAmount(rec),
     voucherNumber: voucherNumberOf(rec),
     who: whoOf(rec),
+  };
+}
+
+export function describeEvent(rec: AuditRecord): DescribedEvent {
+  const changes = fieldChanges(rec);
+  return {
+    ...describeForCsv(rec),
+    code: `${rec.entityType} ${rec.action}`,
     changes,
     summary: summaryOf(rec, changes),
   };

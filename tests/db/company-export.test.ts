@@ -13,7 +13,13 @@ import { disconnectPrismaForTests } from "../../src/lib/db/client.server";
 import { resetServerEnvForTests } from "../../src/lib/env.server";
 import { Money } from "../../src/lib/money";
 import { createGroup, createLedger } from "../../src/modules/accounts";
-import { loadYearRetentions, setAuditReportDate } from "../../src/modules/audit";
+import {
+  auditCsvRows,
+  exportAuditLog,
+  loadYearRetentions,
+  parseAuditFilters,
+  setAuditReportDate,
+} from "../../src/modules/audit";
 import {
   exportCompany,
   getExportPage,
@@ -1155,6 +1161,46 @@ describe("the bundle", () => {
     expect(JSON.stringify(event.details)).not.toMatch(/Cash|Rent|Alpha|Steel|12345/);
     // and it is one event per download
     expect(await count("audit_log", co)).toBeGreaterThan(auditBefore);
+  });
+});
+
+describe("the audit file is the audit page's rows (workstream M, D-072)", () => {
+  // The export reads the trail by a statement of its own (one text value per chunk, only the keys a CSV row is made of, the
+  // voucher, total and name lookups read once). The audit page's statement (full images, three joins a row) is the reference.
+  it("every row of audit_log.csv equals the row the page's statement makes, over everything the fixture recorded", async () => {
+    const page = await exportAuditLog(owner, co, parseAuditFilters({}));
+    expect(page?.kind).toBe("rows");
+    const rows = page?.kind === "rows" ? page.rows : [];
+    const kinds = new Set(rows.map((r) => r.entityType));
+    // the fixture touches vouchers and lines, invoices and their tax lines, stock, GST, policies, members, years, ledgers ...
+    for (const kind of [
+      "vouchers",
+      "voucher_lines",
+      "voucher_reversals",
+      "invoices",
+      "invoice_lines",
+      "invoice_tax_lines",
+      "stock_movements",
+      "stock_adjustment_lines",
+      "tax_rates",
+      "gst_registration",
+      "company_policies",
+      "memberships",
+      "financial_years",
+      "ledgers",
+    ])
+      expect(kinds.has(kind), kind).toBe(true);
+    expect(rows.length).toBeGreaterThan(100);
+
+    const reference = toCsv(auditCsvRows(rows));
+    const referenceBody = reference.slice(reference.indexOf("\r\n") + 2);
+    const file = text(toBundle(await exportCompany(owner, co)).files.get("audit_log.csv")!);
+    // the export's file also holds the events recorded after the page's rows were read (its own first row is the page's event):
+    // everything older is the page's rows, byte for byte
+    expect(file.endsWith(referenceBody)).toBe(true);
+    const newer = file.slice(file.indexOf("\r\n") + 2, file.length - referenceBody.length);
+    expect(newer.split("\r\n").filter(Boolean).length).toBeGreaterThanOrEqual(1);
+    expect(newer).toContain("Exported");
   });
 });
 

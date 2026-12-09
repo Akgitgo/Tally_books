@@ -11,6 +11,7 @@ node scripts/perf/run.mjs --drop          # only drop the scratch database (afte
 node scripts/perf/summarise.mjs [dir]     # turn the JSON results into Markdown tables
 node scripts/perf/validate-fixes.mjs      # own scratch database: measures the expected effect of the report's recommendations
 node scripts/perf/check-policy-migration.mjs  # own scratch database: runs the DO block of recommendation 1 and checks it (about 1 minute)
+node scripts/perf/export-bench.mjs        # the whole-company export only (workstream M): --seed, --measure head|tree, --report, --compare, --drop; no argument prints its usage
 ```
 
 ## What it does
@@ -81,7 +82,9 @@ node scripts/perf/check-policy-migration.mjs  # own scratch database: runs the D
 | `validate-fixes.mjs`                | before / after of the report's proposed statements and indexes, own scratch database `khata_perf_fix` |
 | `check-policy-migration.mjs`        | runs the policy-migration DO block printed in the report in its own scratch database `khata_perf_pol` and checks the result |
 | `vitest.perf.config.ts`             | Vitest configuration for the harness (aliases `@` to the snapshot)         |
+| `export-bench.mjs`                  | the export benchmark: its own scratch database (`khata_perf_x` by default), a frozen HEAD for "before", the working tree for "after", per-statement timings and a SHA-256 comparison of every CSV file |
 | `../../tests/perf/baseline.perf.ts` | the harness: the list of operations and the timing loop                    |
+| `../../tests/perf/export.perf.ts`   | the export harness (statement timing by wrapping the transaction, hashes of the files) |
 | `../../tests/perf/plan.ts`          | EXPLAIN (JSON) analysis and percentile helpers                             |
 
 The harness file is named `*.perf.ts`, not `*.test.ts`, so `pnpm test` does not pick it up.

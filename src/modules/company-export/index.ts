@@ -6,7 +6,7 @@ import { formatIst } from "@/modules/audit";
 import { buildBundle } from "./bundle";
 import { personName } from "./files";
 import { beginExport } from "./guard";
-import { EXPORT_SCOPE, exportFileName, MAX_ATTEMPTS } from "./limits";
+import { EXPORT_SCOPE, exportFileName } from "./limits";
 import { readCompanyData, readExportPage } from "./read";
 import { buildZipParts } from "./zip";
 
@@ -78,50 +78,65 @@ export type ExportOutcome =
     }
   /** A file is over the row cap or the bundle over the size cap; nothing was recorded. */
   | { kind: "too_large"; companyId: string }
-  /** The books changed while they were being read, three times in a row; nothing was recorded. */
-  | { kind: "changed"; companyId: string }
   /** This person already has an export running in this server process. */
   | { kind: "busy" };
 
 /**
  * Builds the copy for the verified person (needs `audit.view` and the read permissions above) and records the download as
- * the application event `audit.exported` with the scope "company data export" and the file and row counts. The event is
- * written in the same transaction as the reads, after they succeeded: a refused or failed export records nothing, and the
- * file does not contain its own event. Returns `null` for "not found / not allowed". Anything unexpected (a database error,
- * the transaction time limit) is thrown for the caller to turn into a fixed message.
+ * the application event `audit.exported` with the scope "company data export" and the file and row counts.
+ *
+ * THREE STEPS, in this order, each for its own reason (workstream M, D-072):
+ *  1. READ, in one company transaction opened `REPEATABLE READ, READ ONLY` (`{ snapshot: true }`): every file comes from the one
+ *     moment the transaction began, nothing can be written by mistake, and the transaction holds a connection only while the
+ *     database is being read;
+ *  2. BUILD the CSV files, the manifest and the ZIP from what was read, in memory, outside any transaction (hashing and
+ *     assembling 30 MB is CPU work that must not run against the transaction's time limit);
+ *  3. RECORD the download in a second, short company transaction that verifies the person's membership and permission again.
+ * The event is written only after the file exists, and the file is returned only after the event was written: a refused or failed
+ * export (a database error, a time-limit error, a cap) records nothing, and an export is never delivered unrecorded. The file
+ * does not contain its own event (the snapshot is older than it). Returns `null` for "not found / not allowed". Anything
+ * unexpected is thrown for the caller to turn into a fixed message.
  */
 export async function exportCompany(user: VerifiedUser, companyIdHint: string): Promise<ExportOutcome | null> {
   const release = beginExport(user.id);
   if (!release) return { kind: "busy" };
   try {
-    let last: ExportOutcome | null = null;
-    for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-      last = await readInCompany(user, companyIdHint, "audit.view", async ({ tx, companyId, permissions }) => {
+    const read = await readInCompany(
+      user,
+      companyIdHint,
+      "audit.view",
+      async ({ tx, companyId, permissions }) => {
         if (!EXPORT_READ_PERMISSIONS.every((p) => permissions.has(p))) return null;
-        const read = await readCompanyData(tx);
-        if (read.kind !== "data") return { kind: read.kind, companyId } satisfies ExportOutcome;
-        const built = buildBundle(read.data, read.moment);
-        if (built.kind === "too_large") return { kind: "too_large", companyId } satisfies ExportOutcome;
-        const zip = buildZipParts(built.bundle.entries, new Date(read.moment.utc));
-        const details = JSON.stringify({
-          scope: EXPORT_SCOPE,
-          files: built.bundle.entries.length,
-          rows: built.bundle.totalRows,
-        });
-        await tx.$executeRaw`SELECT app.record_audit_event('audit.exported', 'audit_log', NULL, ${details}::jsonb)`;
-        return {
-          kind: "ready",
-          companyId,
-          fileName: exportFileName(read.data.company.name, read.moment.ist.slice(0, 10)),
-          parts: zip.parts,
-          size: zip.size,
-          files: zip.entries,
-        } satisfies ExportOutcome;
-      });
-      if (last === null) return null;
-      if (last.kind !== "changed") return last;
-    }
-    return last;
+        return { companyId, outcome: await readCompanyData(tx) };
+      },
+      { snapshot: true },
+    );
+    if (read === null) return null;
+    const { companyId, outcome } = read;
+    if (outcome.kind === "too_large") return { kind: "too_large", companyId };
+
+    const built = buildBundle(outcome.data, outcome.moment);
+    if (built.kind === "too_large") return { kind: "too_large", companyId };
+    const zip = buildZipParts(built.bundle.entries, new Date(outcome.moment.utc));
+    const details = JSON.stringify({
+      scope: EXPORT_SCOPE,
+      files: built.bundle.entries.length,
+      rows: built.bundle.totalRows,
+    });
+    const recorded = await readInCompany(user, companyIdHint, "audit.view", async ({ tx, permissions }) => {
+      if (!EXPORT_READ_PERMISSIONS.every((p) => permissions.has(p))) return false;
+      await tx.$executeRaw`SELECT app.record_audit_event('audit.exported', 'audit_log', NULL, ${details}::jsonb)`;
+      return true;
+    });
+    if (recorded !== true) return null;
+    return {
+      kind: "ready",
+      companyId,
+      fileName: exportFileName(outcome.data.company.name, outcome.moment.ist.slice(0, 10)),
+      parts: zip.parts,
+      size: zip.size,
+      files: zip.entries,
+    };
   } finally {
     release();
   }

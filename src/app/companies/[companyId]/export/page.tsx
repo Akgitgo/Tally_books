@@ -22,7 +22,6 @@ const megabytes = String(MAX_BUNDLE_BYTES / (1024 * 1024));
 /** The only messages the page can show for `?problem=`: one fixed sentence per code, nothing from the address is echoed. */
 const PROBLEMS: Readonly<Record<string, string>> = {
   too_large: `This company is too large to be copied in one download (more than ${rowCap} rows in a file, or more than ${megabytes} MB in all). No copy was made and nothing was recorded. Please contact the administrator.`,
-  changed: "The books changed while the copy was being made, so no copy was downloaded. Please try again in a moment.",
   busy: "A copy is already being made for you. Wait for it to finish, then try again.",
   failed:
     "The copy could not be made. Nothing was downloaded. Please try again; if it keeps failing, contact the administrator.",

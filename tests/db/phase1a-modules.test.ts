@@ -93,6 +93,9 @@ afterAll(async () => {
     await c.query("DELETE FROM app.financial_years WHERE company_id = ANY($1::uuid[])", [ids.companies]);
     await c.query("DELETE FROM app.memberships WHERE company_id = ANY($1::uuid[])", [ids.companies]);
     await c.query("DELETE FROM app.roles WHERE company_id = ANY($1::uuid[])", [ids.companies]);
+    // create_company also writes the company's policy row: without this line every run left one orphan row behind,
+    // and a restore of the development database failed on the foreign key (found 2026-12-09)
+    await c.query("DELETE FROM app.company_policies WHERE company_id = ANY($1::uuid[])", [ids.companies]);
     await c.query("DELETE FROM app.companies WHERE id = ANY($1::uuid[])", [ids.companies]);
     await c.query("DELETE FROM app.users WHERE id = ANY($1::uuid[])", [ids.users]);
   });

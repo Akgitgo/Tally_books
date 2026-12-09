@@ -1,11 +1,11 @@
 import "server-only";
 import type { Tx } from "@/lib/db";
-import { auditCsvRows, loadAuditChunk, readRetention } from "@/modules/audit";
+import { readAuditCsvRows, readRetention } from "@/modules/audit";
 import { OPENING_NARRATION } from "@/modules/opening-balances";
 import { GST_LEDGER_SPECS } from "@/modules/gst";
 import { loadCompanyPolicies } from "@/modules/policies";
 import { trialBalanceInTransaction } from "@/modules/reports";
-import { AUDIT_CHUNK_ROWS, EXPORT_SCOPE, withinRowCap } from "./limits";
+import { AUDIT_CHUNK_ROWS, EXPORT_SCOPE, MAX_ROWS_PER_FILE, withinRowCap } from "./limits";
 import type {
   AdjustmentLineRow,
   CompanyProfileRow,
@@ -46,13 +46,18 @@ import type {
  * for a party's GSTIN), and the database applies its row-level policies on top. Nothing is worked out here: every figure is
  * the value saved with the invoice.
  *
- * ONE TRANSACTION, ONE MOMENT. The database default isolation gives each statement its own snapshot, so a second person
- * posting a voucher while the bundle is being read could split a voucher from its lines. To make that visible instead of
- * silent, the row counts and the newest audit row are read before and after: if anything changed (every change to the
- * books writes an audit row) the read is reported as `changed` and the caller reads again.
+ * ONE TRANSACTION, ONE MOMENT (workstream M, D-072). The caller opens the company transaction as `REPEATABLE READ, READ ONLY`
+ * (`readInCompany(..., { snapshot: true })`): PostgreSQL takes one snapshot at the transaction's first statement and every
+ * statement below sees exactly that, so a voucher another person posts while the files are being read cannot split a voucher
+ * from its lines, and the earlier "read the counts again afterwards and read everything again if they moved" is gone. What
+ * remains of the counts is their other use: the row cap is checked from them before anything heavy is read, and each file's
+ * rows are compared with them afterwards (a difference is a defect of this reader, never of the books).
  */
 
-/** The counts that must not move while the bundle is read, plus the newest audit row (every change writes one). */
+/**
+ * The counts of what the files will hold. Taken first and cheaply: each count stops at one row above the cap, so a company far
+ * beyond the cap is refused after a bounded amount of work (about 0.1 s here for 114,000 audit rows), never after reading it.
+ */
 export interface Fingerprint {
   groups: number;
   ledgers: number;
@@ -72,30 +77,34 @@ export interface Fingerprint {
   noteTaxRows: number;
   members: number;
   audit: number;
-  auditNewest: string;
+  /** Not read any more (there is no second look at the books); optional only because an existing database test still builds one with it. */
+  auditNewest?: string;
 }
+
+/** One more than the cap: counting stops here, which is all the cap check needs to know. */
+const COUNT_STOP = MAX_ROWS_PER_FILE + 1;
 
 async function fingerprint(tx: Tx): Promise<Fingerprint> {
   const [row] = await tx.$queryRaw<Fingerprint[]>`
-    SELECT (SELECT count(*) FROM app.account_groups WHERE company_id = app.current_company_id())::int AS groups,
-           (SELECT count(*) FROM app.ledgers WHERE company_id = app.current_company_id())::int AS ledgers,
-           (SELECT count(*) FROM app.financial_years WHERE company_id = app.current_company_id())::int AS years,
-           (SELECT count(*) FROM app.vouchers WHERE company_id = app.current_company_id())::int AS vouchers,
-           (SELECT count(*) FROM app.voucher_lines WHERE company_id = app.current_company_id())::int AS "voucherLines",
-           (SELECT count(*) FROM app.invoices WHERE company_id = app.current_company_id())::int AS invoices,
-           (SELECT count(*) FROM app.invoice_lines WHERE company_id = app.current_company_id())::int AS "invoiceLines",
-           (SELECT count(*) FROM app.items WHERE company_id = app.current_company_id())::int AS items,
-           (SELECT count(*) FROM app.stock_movements WHERE company_id = app.current_company_id())::int AS movements,
-           (SELECT count(*) FROM app.stock_adjustment_lines WHERE company_id = app.current_company_id())::int AS "adjustmentLines",
-           (SELECT count(*) FROM app.tax_rates WHERE company_id = app.current_company_id())::int AS "rateRows",
-           (SELECT count(*) FROM app.party_tax_details WHERE company_id = app.current_company_id())::int AS "partyDetailRows",
-           (SELECT count(*) FROM app.invoice_tax_lines WHERE company_id = app.current_company_id())::int AS "taxLineRows",
-           (SELECT count(*) FROM app.credit_debit_notes WHERE company_id = app.current_company_id())::int AS notes,
-           (SELECT count(*) FROM app.credit_debit_note_lines WHERE company_id = app.current_company_id())::int AS "noteLines",
-           (SELECT count(*) FROM app.credit_debit_note_tax_lines WHERE company_id = app.current_company_id())::int AS "noteTaxRows",
-           (SELECT count(*) FROM app.memberships WHERE company_id = app.current_company_id())::int AS members,
-           (SELECT count(*) FROM app.audit_log WHERE company_id = app.current_company_id())::int AS audit,
-           (SELECT coalesce(max(id), 0) FROM app.audit_log WHERE company_id = app.current_company_id())::text AS "auditNewest"`;
+    SELECT
+           (SELECT count(*) FROM (SELECT 1 FROM app.account_groups WHERE company_id = app.current_company_id() LIMIT ${COUNT_STOP}::int) t)::int AS groups,
+           (SELECT count(*) FROM (SELECT 1 FROM app.ledgers WHERE company_id = app.current_company_id() LIMIT ${COUNT_STOP}::int) t)::int AS ledgers,
+           (SELECT count(*) FROM (SELECT 1 FROM app.financial_years WHERE company_id = app.current_company_id() LIMIT ${COUNT_STOP}::int) t)::int AS years,
+           (SELECT count(*) FROM (SELECT 1 FROM app.vouchers WHERE company_id = app.current_company_id() LIMIT ${COUNT_STOP}::int) t)::int AS vouchers,
+           (SELECT count(*) FROM (SELECT 1 FROM app.voucher_lines WHERE company_id = app.current_company_id() LIMIT ${COUNT_STOP}::int) t)::int AS "voucherLines",
+           (SELECT count(*) FROM (SELECT 1 FROM app.invoices WHERE company_id = app.current_company_id() LIMIT ${COUNT_STOP}::int) t)::int AS invoices,
+           (SELECT count(*) FROM (SELECT 1 FROM app.invoice_lines WHERE company_id = app.current_company_id() LIMIT ${COUNT_STOP}::int) t)::int AS "invoiceLines",
+           (SELECT count(*) FROM (SELECT 1 FROM app.items WHERE company_id = app.current_company_id() LIMIT ${COUNT_STOP}::int) t)::int AS items,
+           (SELECT count(*) FROM (SELECT 1 FROM app.stock_movements WHERE company_id = app.current_company_id() LIMIT ${COUNT_STOP}::int) t)::int AS movements,
+           (SELECT count(*) FROM (SELECT 1 FROM app.stock_adjustment_lines WHERE company_id = app.current_company_id() LIMIT ${COUNT_STOP}::int) t)::int AS "adjustmentLines",
+           (SELECT count(*) FROM (SELECT 1 FROM app.tax_rates WHERE company_id = app.current_company_id() LIMIT ${COUNT_STOP}::int) t)::int AS "rateRows",
+           (SELECT count(*) FROM (SELECT 1 FROM app.party_tax_details WHERE company_id = app.current_company_id() LIMIT ${COUNT_STOP}::int) t)::int AS "partyDetailRows",
+           (SELECT count(*) FROM (SELECT 1 FROM app.invoice_tax_lines WHERE company_id = app.current_company_id() LIMIT ${COUNT_STOP}::int) t)::int AS "taxLineRows",
+           (SELECT count(*) FROM (SELECT 1 FROM app.credit_debit_notes WHERE company_id = app.current_company_id() LIMIT ${COUNT_STOP}::int) t)::int AS notes,
+           (SELECT count(*) FROM (SELECT 1 FROM app.credit_debit_note_lines WHERE company_id = app.current_company_id() LIMIT ${COUNT_STOP}::int) t)::int AS "noteLines",
+           (SELECT count(*) FROM (SELECT 1 FROM app.credit_debit_note_tax_lines WHERE company_id = app.current_company_id() LIMIT ${COUNT_STOP}::int) t)::int AS "noteTaxRows",
+           (SELECT count(*) FROM (SELECT 1 FROM app.memberships WHERE company_id = app.current_company_id() LIMIT ${COUNT_STOP}::int) t)::int AS members,
+           (SELECT count(*) FROM (SELECT 1 FROM app.audit_log WHERE company_id = app.current_company_id() LIMIT ${COUNT_STOP}::int) t)::int AS audit`;
   if (!row) throw new Error("company_export_fingerprint_missing");
   return row;
 }
@@ -124,11 +133,7 @@ export function exceedsRowCap(f: Fingerprint): boolean {
   ].some((n) => !withinRowCap(n));
 }
 
-const sameFingerprint = (a: Fingerprint, b: Fingerprint): boolean =>
-  (Object.keys(a) as (keyof Fingerprint)[]).every((key) => a[key] === b[key]);
-
-export type ReadOutcome =
-  { kind: "data"; data: ExportData; moment: ExportMoment } | { kind: "too_large" } | { kind: "changed" };
+export type ReadOutcome = { kind: "data"; data: ExportData; moment: ExportMoment } | { kind: "too_large" };
 
 async function readMoment(tx: Tx): Promise<ExportMoment> {
   const [row] = await tx.$queryRaw<ExportMoment[]>`
@@ -471,27 +476,13 @@ async function readMembers(tx: Tx): Promise<MemberRow[]> {
               lower(coalesce(u.full_name, '')), m.created_at, m.id`;
 }
 
-/** The whole audit trail in the audit page's CSV layout, newest first, read in chunks and turned into text at once. */
-async function readAuditCsv(tx: Tx): Promise<ExportData["auditCsv"]> {
-  const rows = [...auditCsvRows([])]; // the header row
-  let cursor: string | null = null;
-  for (;;) {
-    const chunk = await loadAuditChunk(tx, cursor, AUDIT_CHUNK_ROWS);
-    for (const row of auditCsvRows(chunk).slice(1)) rows.push(row);
-    const last = chunk[chunk.length - 1];
-    if (chunk.length < AUDIT_CHUNK_ROWS || !last) break;
-    cursor = last.id;
-  }
-  return rows;
-}
-
 /**
  * Everything, in the order the files are listed. `ctx.tx` must be a company transaction opened by `readInCompany` whose
  * caller has checked the permissions the reads need (see `index.ts`).
  */
 export async function readCompanyData(tx: Tx): Promise<ReadOutcome> {
-  const before = await fingerprint(tx);
-  if (exceedsRowCap(before)) return { kind: "too_large" };
+  const counts = await fingerprint(tx);
+  if (exceedsRowCap(counts)) return { kind: "too_large" };
   const moment = await readMoment(tx);
   const company = await readCompany(tx);
   const policies = await loadCompanyPolicies(tx);
@@ -521,30 +512,29 @@ export async function readCompanyData(tx: Tx): Promise<ReadOutcome> {
     const report = await trialBalanceInTransaction(tx, { from: year.startDate, to: year.endDate });
     trialBalances.push({ yearLabel: year.label, startDate: year.startDate, endDate: year.endDate, report });
   }
-  const auditCsv = await readAuditCsv(tx);
+  const auditCsv = await readAuditCsvRows(tx, AUDIT_CHUNK_ROWS);
 
-  const after = await fingerprint(tx);
-  if (!sameFingerprint(before, after)) return { kind: "changed" };
-  // The rows read must be exactly the rows counted: a difference here is a defect of this reader, not a change of the books.
+  // The rows read must be exactly the rows counted at the start of THIS snapshot: a difference is a defect of this reader
+  // (or a transaction that is not a snapshot), not a change of the books.
   const counted: [number, number][] = [
-    [groups.length, after.groups],
-    [ledgers.length, after.ledgers],
-    [years.length, after.years],
-    [vouchers.length, after.vouchers],
-    [voucherLines.length, after.voucherLines],
-    [invoices.length, after.invoices],
-    [invoiceLines.length, after.invoiceLines],
-    [items.length, after.items],
-    [movements.length, after.movements],
-    [adjustmentLines.length, after.adjustmentLines],
-    [taxRates.length, after.rateRows],
-    [partyTax.length, after.partyDetailRows],
-    [invoiceTaxLines.length, after.taxLineRows],
-    [notes.length, after.notes],
-    [noteLines.length, after.noteLines],
-    [noteTaxLines.length, after.noteTaxRows],
-    [members.length, after.members],
-    [auditCsv.length - 1, after.audit],
+    [groups.length, counts.groups],
+    [ledgers.length, counts.ledgers],
+    [years.length, counts.years],
+    [vouchers.length, counts.vouchers],
+    [voucherLines.length, counts.voucherLines],
+    [invoices.length, counts.invoices],
+    [invoiceLines.length, counts.invoiceLines],
+    [items.length, counts.items],
+    [movements.length, counts.movements],
+    [adjustmentLines.length, counts.adjustmentLines],
+    [taxRates.length, counts.rateRows],
+    [partyTax.length, counts.partyDetailRows],
+    [invoiceTaxLines.length, counts.taxLineRows],
+    [notes.length, counts.notes],
+    [noteLines.length, counts.noteLines],
+    [noteTaxLines.length, counts.noteTaxRows],
+    [members.length, counts.members],
+    [auditCsv.length - 1, counts.audit],
   ];
   if (counted.some(([read, expected]) => read !== expected)) throw new Error("company_export_row_count_mismatch");
 

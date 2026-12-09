@@ -14,13 +14,13 @@ import { notFoundResponse } from "../../reports/_lib/csv-response";
  * cross-site is refused: a page on another site cannot make a signed-in person take a copy. The file name is the fixed word
  * `khata-grid`, a slug of the company name and the India-time date, checked again here.
  *
- * A refusal the person can act on (too large, books changed meanwhile, an export already running, an unexpected failure) is a
+ * A refusal the person can act on (too large, an export already running, an unexpected failure) is a
  * redirect to the export page with one fixed code; the page shows a fixed message (no internals, no data, no query echoed).
  */
 const NO_STORE = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } as const;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-function backToPage(companyId: string, problem: "too_large" | "changed" | "busy" | "failed"): never {
+function backToPage(companyId: string, problem: "too_large" | "busy" | "failed"): never {
   redirect(`/companies/${companyId}/export?problem=${problem}`);
 }
 
@@ -50,7 +50,6 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   if (outcome === null) return notFoundResponse();
   if (outcome.kind === "busy") return backToPage(companyId, "busy");
   if (outcome.kind === "too_large") return backToPage(companyId, "too_large");
-  if (outcome.kind === "changed") return backToPage(companyId, "changed");
 
   const fileName = SAFE_ZIP_NAME.test(outcome.fileName) ? outcome.fileName : "khata-grid-company.zip";
   return new Response(new Blob(outcome.parts as BlobPart[], { type: "application/zip" }), {

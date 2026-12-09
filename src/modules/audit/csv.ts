@@ -4,7 +4,7 @@
  * only cell written as a number, and it is a decimal STRING made by the system (never typed by a person, never a float).
  */
 import { csvAmount, type CsvCell } from "@/lib/csv";
-import { describeEvent, formatIst, type AuditRecord } from "./describe";
+import { describeForCsv, formatIst, type AuditRecord } from "./describe";
 
 export const AUDIT_CSV_HEADER = [
   "When (IST)",
@@ -16,20 +16,21 @@ export const AUDIT_CSV_HEADER = [
   "Voucher number",
 ] as const;
 
+/** One event as a CSV row. */
+export function auditCsvRow(record: AuditRecord): CsvCell[] {
+  const event = describeForCsv(record);
+  const when = formatIst(record.atUtc);
+  return [
+    when?.csvIst ?? record.atUtc,
+    when?.utc ?? record.atUtc,
+    event.who.note ? `${event.who.name} ${event.who.note}` : event.who.name,
+    event.sentence,
+    record.entityType,
+    event.amount === null ? null : csvAmount(event.amount),
+    event.voucherNumber,
+  ];
+}
+
 export function auditCsvRows(records: readonly AuditRecord[]): CsvCell[][] {
-  const rows: CsvCell[][] = [[...AUDIT_CSV_HEADER]];
-  for (const record of records) {
-    const event = describeEvent(record);
-    const when = formatIst(record.atUtc);
-    rows.push([
-      when?.csvIst ?? record.atUtc,
-      when?.utc ?? record.atUtc,
-      event.who.note ? `${event.who.name} ${event.who.note}` : event.who.name,
-      event.sentence,
-      record.entityType,
-      event.amount === null ? null : csvAmount(event.amount),
-      event.voucherNumber,
-    ]);
-  }
-  return rows;
+  return [[...AUDIT_CSV_HEADER], ...records.map(auditCsvRow)];
 }
