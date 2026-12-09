@@ -11,6 +11,11 @@
 - **Still blocks production:** everything in the 2026-12-08 list (SD-13, SD-02, hosted Auth settings, hosted backups with the 7-year India copy and a tested restore, monitoring, DPDP, the CA's written sign-off) plus: **every GST, stock, rounding and credit-note rule is built from the builder's understanding and is NOT CA-verified** (questions in the feature specs and `docs/ca-second-options.md`); the **whole-company export is too slow above about 50,000 lines** (14.6 s against a 15 s limit) and needs owner decisions on its row cap and the audit volume; an SMTP provider chosen by the owner.
 - **Owner steps now:** review and push the local commits when ready; send the Phase 6 prompt (any Vercel or Supabase action needs explicit approval); give the CA the question lists; decide the export limits; point-in-time backup stays the very last decision.
 
+## Update of 2026-12-09 (hosting decision, D-070)
+
+- **Decided on the owner's budget statement:** stay on Supabase Pro (Mumbai) for the database and sign-in and on Vercel Pro (`bom1`) for the app; no switch to Neon (the sign-in layer needs a Supabase-compatible Auth server, Neon's region list has no Mumbai); no new paid item; staging is the local stack plus an optional free Supabase project; the 7-year copies are our own (whole-company export and a hosted dump, not yet built). Detail and the not-verified list: `docs/decisions.md` D-070.
+- **Owner steps:** tell me the region and other users of the existing Supabase project; set a Spend Management budget in the Vercel dashboard before the first deployment; approve the first hosted step explicitly. Nothing hosted was touched.
+
 ## Update of 2026-12-08 (later): verified in CI, then the owner's directions D-061 to D-063
 
 - **MVP verified: YES.** The owner pushed `c241d84` and read a green GitHub run (#12: quality gate, secret scan, dependency audit); the `cross-spawn` advisory is fixed by the pin (D-057). **Production ready: still NO.**
