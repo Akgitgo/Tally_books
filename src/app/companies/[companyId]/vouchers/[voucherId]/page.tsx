@@ -13,6 +13,7 @@ import {
   getVoucherFormData,
   GUIDANCE_NOTE,
   isInvoiceVoucherType,
+  isNoteVoucherType,
   isVoucherNotice,
   isVoucherType,
   numberLabel,
@@ -220,6 +221,19 @@ export default async function VoucherPage({
             Open it as a stock adjustment
           </Link>{" "}
           to see its items and quantities{voucher.status === "draft" ? ", or to edit it" : ""}.
+        </Alert>
+      ) : null}
+
+      {isNoteVoucherType(voucher.type) && !voucher.reverses ? (
+        <Alert variant="info">
+          This is {voucher.type === "credit_note" ? "a credit note" : "a debit note"}.{" "}
+          <Link
+            className="font-medium underline underline-offset-4"
+            href={`/companies/${companyId}/${voucher.type === "credit_note" ? "credit-notes" : "debit-notes"}/${voucher.id}`}
+          >
+            Open it as {voucher.type === "credit_note" ? "a credit note" : "a debit note"}
+          </Link>{" "}
+          to see its lines and the invoice it is against{voucher.status === "draft" ? ", or to edit it" : ""}.
         </Alert>
       ) : null}
 

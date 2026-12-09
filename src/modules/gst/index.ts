@@ -8,7 +8,9 @@ import type { Period } from "@/modules/reports";
 import {
   chargesTax,
   countDocuments,
+  countNotes,
   GST_LEDGER_SPECS,
+  isGstDocument,
   isRegistrationType,
   lessBy,
   netOf,
@@ -59,11 +61,15 @@ import {
 export {
   chargesTax,
   countDocuments,
+  countNotes,
+  documentLabel,
+  GST_DOCUMENTS,
   GST_LEDGER_KEYS,
   GST_LEDGER_SPECS,
   GST_SCOPE_LABELS,
   HSN_PATTERN,
   HSN_TAX_NOTE,
+  isGstDocument,
   isRegistrationType,
   lessBy,
   MAX_TAX_RATE_NAME_LENGTH,
@@ -79,6 +85,7 @@ export {
   TAX_RATE_PATTERN,
   TAX_ROUNDING_LABELS,
   WORKING_PAPER_LABEL,
+  type GstDocument,
   type GstEventRow,
   type GstLedgerKey,
   type GstLedgerSpec,
@@ -466,10 +473,22 @@ export interface GstLedgerCheckRow {
   difference: string;
 }
 
+/** One side of the report: the rates, the total and the counts of the documents behind them (notes counted apart, D-068). */
+export interface GstSideReport {
+  byRate: GstRateTotals[];
+  total: GstSideTotals;
+  invoices: number;
+  reversals: number;
+  /** Credit notes (outward) or debit notes (inward) in the period: they are IN the figures, negative. */
+  notes: number;
+  /** Reversals of those notes in the period: in the figures, positive. */
+  noteReversals: number;
+}
+
 export interface GstReport {
   period: Period;
-  outward: { byRate: GstRateTotals[]; total: GstSideTotals; invoices: number; reversals: number };
-  inward: { byRate: GstRateTotals[]; total: GstSideTotals; invoices: number; reversals: number };
+  outward: GstSideReport;
+  inward: GstSideReport;
   /** Output tax minus input tax, per head and in total. No input-credit rule is applied. */
   net: { cgst: string; sgst: string; igst: string; tax: string };
   /** Posted invoices of the period that carry no GST at all (not in the figures above). */
@@ -545,6 +564,38 @@ async function loadEvents(tx: Tx, period: Period, limit: number): Promise<GstEve
         JOIN app.voucher_reversals r ON r.company_id = app.current_company_id() AND r.original_id = inv.id
         JOIN app.vouchers rv ON rv.company_id = r.company_id AND rv.id = r.reversal_id
        WHERE rv.status = 'posted' AND rv.voucher_date BETWEEN ${period.from}::date AND ${period.to}::date
+    ), nt AS (
+      SELECT v.id, v.number, v.voucher_date, CASE n.kind WHEN 'credit_note' THEN 'sales' ELSE 'purchase' END AS kind,
+             n.party_ledger_id, n.party_gstin, n.party_state, n.place_of_supply, n.company_state, n.total,
+             o.number AS original_number, o.voucher_date AS original_date
+        FROM app.credit_debit_notes n
+        JOIN app.vouchers v ON v.company_id = n.company_id AND v.id = n.voucher_id
+        JOIN app.vouchers o ON o.company_id = n.company_id AND o.id = n.original_voucher_id
+       WHERE n.company_id = app.current_company_id() AND n.gst_taxed AND v.status = 'posted'
+    ), nev AS (
+      SELECT nt.id, nt.original_number AS invoice_number, nt.original_date AS invoice_date, nt.kind, nt.party_ledger_id,
+             nt.party_gstin, nt.party_state, nt.place_of_supply, nt.company_state, nt.total,
+             -1 AS sign, 'note'::text AS document, nt.number AS doc_number, nt.voucher_date AS doc_date
+        FROM nt
+       WHERE nt.voucher_date BETWEEN ${period.from}::date AND ${period.to}::date
+      UNION ALL
+      SELECT nt.id, nt.original_number, nt.original_date, nt.kind, nt.party_ledger_id,
+             nt.party_gstin, nt.party_state, nt.place_of_supply, nt.company_state, nt.total,
+             1, 'note_reversal', rv.number, rv.voucher_date
+        FROM nt
+        JOIN app.voucher_reversals r ON r.company_id = app.current_company_id() AND r.original_id = nt.id
+        JOIN app.vouchers rv ON rv.company_id = r.company_id AND rv.id = r.reversal_id
+       WHERE rv.status = 'posted' AND rv.voucher_date BETWEEN ${period.from}::date AND ${period.to}::date
+    ), allev AS (
+      SELECT * FROM ev
+      UNION ALL
+      SELECT * FROM nev
+    ), tl AS (
+      SELECT t.voucher_id, t.rate_percent, t.taxable, t.cgst, t.sgst, t.igst
+        FROM app.invoice_tax_lines t WHERE t.company_id = app.current_company_id()
+      UNION ALL
+      SELECT t.voucher_id, t.rate_percent, t.taxable, t.cgst, t.sgst, t.igst
+        FROM app.credit_debit_note_tax_lines t WHERE t.company_id = app.current_company_id()
     )
     SELECT ev.kind, ev.document, ev.doc_number AS number, ev.doc_date::text AS date,
            ev.invoice_number, ev.invoice_date::text AS invoice_date, coalesce(p.name, 'Party') AS party_name,
@@ -554,13 +605,13 @@ async function loadEvents(tx: Tx, period: Period, limit: number): Promise<GstEve
            (ev.sign * t.sgst)::numeric(18,2)::text AS sgst, (ev.sign * t.igst)::numeric(18,2)::text AS igst,
            CASE WHEN row_number() OVER (PARTITION BY ev.id, ev.document ORDER BY t.rate_percent) = 1
                 THEN (ev.sign * ev.total)::numeric(18,2)::text END AS invoice_total
-      FROM ev
-      JOIN app.invoice_tax_lines t ON t.company_id = app.current_company_id() AND t.voucher_id = ev.id
+      FROM allev ev
+      JOIN tl t ON t.voucher_id = ev.id
       LEFT JOIN app.ledgers p ON p.company_id = app.current_company_id() AND p.id = ev.party_ledger_id
      ORDER BY ev.kind, ev.doc_date, ev.doc_number, ev.id, ev.document, t.rate_percent
      LIMIT ${limit}::int`;
   return rows.flatMap((r): GstEventRow[] =>
-    (r.kind === "sales" || r.kind === "purchase") && (r.document === "invoice" || r.document === "reversal")
+    (r.kind === "sales" || r.kind === "purchase") && isGstDocument(r.document)
       ? [
           {
             kind: r.kind,
@@ -586,7 +637,10 @@ async function loadEvents(tx: Tx, period: Period, limit: number): Promise<GstEve
   );
 }
 
-/** The HSN/SAC summary of outward supplies: taxed lines of the same documents, grouped by HSN, unit and rate. */
+/**
+ * The HSN/SAC summary of outward supplies: taxed lines of the same documents, grouped by HSN, unit and rate. A posted credit note
+ * (against a sales invoice) adds its lines negatively, in the period of the note; the reversal of a note adds them back (D-068).
+ */
 async function loadHsn(tx: Tx, period: Period): Promise<HsnRow[]> {
   const rows = await tx.$queryRaw<
     {
@@ -614,14 +668,37 @@ async function loadHsn(tx: Tx, period: Period): Promise<HsnRow[]> {
         JOIN app.voucher_reversals r ON r.company_id = app.current_company_id() AND r.original_id = inv.id
         JOIN app.vouchers rv ON rv.company_id = r.company_id AND rv.id = r.reversal_id
        WHERE rv.status = 'posted' AND rv.voucher_date BETWEEN ${period.from}::date AND ${period.to}::date
+    ), nt AS (
+      SELECT v.id, v.voucher_date, n.tax_rounding
+        FROM app.credit_debit_notes n
+        JOIN app.vouchers v ON v.company_id = n.company_id AND v.id = n.voucher_id
+       WHERE n.company_id = app.current_company_id() AND n.gst_taxed AND v.status = 'posted' AND n.kind = 'credit_note'
+    ), nev AS (
+      SELECT nt.id, nt.tax_rounding, -1 AS sign FROM nt
+       WHERE nt.voucher_date BETWEEN ${period.from}::date AND ${period.to}::date
+      UNION ALL
+      SELECT nt.id, nt.tax_rounding, 1
+        FROM nt
+        JOIN app.voucher_reversals r ON r.company_id = app.current_company_id() AND r.original_id = nt.id
+        JOIN app.vouchers rv ON rv.company_id = r.company_id AND rv.id = r.reversal_id
+       WHERE rv.status = 'posted' AND rv.voucher_date BETWEEN ${period.from}::date AND ${period.to}::date
+    ), lines AS (
+      SELECT ev.sign, ev.tax_rounding, l.hsn_sac, l.item_id, l.company_id, l.tax_rate_percent,
+             l.quantity, l.amount, l.cgst, l.sgst, l.igst
+        FROM ev
+        JOIN app.invoice_lines l ON l.company_id = app.current_company_id() AND l.voucher_id = ev.id AND l.tax_rate_id IS NOT NULL
+      UNION ALL
+      SELECT nev.sign, nev.tax_rounding, l.hsn_sac, l.item_id, l.company_id, l.tax_rate_percent,
+             l.quantity, l.amount, l.cgst, l.sgst, l.igst
+        FROM nev
+        JOIN app.credit_debit_note_lines l ON l.company_id = app.current_company_id() AND l.voucher_id = nev.id AND l.tax_rate_id IS NOT NULL
     )
     SELECT coalesce(l.hsn_sac, '') AS hsn, coalesce(it.unit, '') AS unit, l.tax_rate_percent::numeric(6,3)::text AS rate_percent,
-           sum(ev.sign * l.quantity)::numeric(18,3)::text AS quantity, sum(ev.sign * l.amount)::numeric(18,2)::text AS taxable,
-           CASE WHEN bool_and(ev.tax_rounding = 'per_tax_line') THEN sum(ev.sign * l.cgst)::numeric(18,2)::text END AS cgst,
-           CASE WHEN bool_and(ev.tax_rounding = 'per_tax_line') THEN sum(ev.sign * l.sgst)::numeric(18,2)::text END AS sgst,
-           CASE WHEN bool_and(ev.tax_rounding = 'per_tax_line') THEN sum(ev.sign * l.igst)::numeric(18,2)::text END AS igst
-      FROM ev
-      JOIN app.invoice_lines l ON l.company_id = app.current_company_id() AND l.voucher_id = ev.id AND l.tax_rate_id IS NOT NULL
+           coalesce(sum(l.sign * l.quantity), 0)::numeric(18,3)::text AS quantity, sum(l.sign * l.amount)::numeric(18,2)::text AS taxable,
+           CASE WHEN bool_and(l.tax_rounding = 'per_tax_line') THEN sum(l.sign * l.cgst)::numeric(18,2)::text END AS cgst,
+           CASE WHEN bool_and(l.tax_rounding = 'per_tax_line') THEN sum(l.sign * l.sgst)::numeric(18,2)::text END AS sgst,
+           CASE WHEN bool_and(l.tax_rounding = 'per_tax_line') THEN sum(l.sign * l.igst)::numeric(18,2)::text END AS igst
+      FROM lines l
       LEFT JOIN app.items it ON it.company_id = l.company_id AND it.id = l.item_id
      GROUP BY coalesce(l.hsn_sac, ''), coalesce(it.unit, ''), l.tax_rate_percent
      ORDER BY coalesce(l.hsn_sac, ''), coalesce(it.unit, ''), l.tax_rate_percent`;
@@ -683,8 +760,8 @@ function buildReport(
   const inward = summariseByRate(inwardRows);
   return {
     period,
-    outward: { ...outward, ...countDocuments(events, "sales") },
-    inward: { ...inward, ...countDocuments(events, "purchase") },
+    outward: { ...outward, ...countDocuments(events, "sales"), ...countNotes(events, "sales") },
+    inward: { ...inward, ...countDocuments(events, "purchase"), ...countNotes(events, "purchase") },
     net: netOf(outward.total, inward.total),
     untaxedInvoices: untaxed,
     ledgerCheck,

@@ -2,10 +2,14 @@ import { describe, expect, it } from "vitest";
 import {
   chargesTax,
   countDocuments,
+  countNotes,
+  documentLabel,
+  GST_DOCUMENTS,
   GST_LEDGER_KEYS,
   GST_LEDGER_SPECS,
   GST_SCOPE_LABELS,
   HSN_PATTERN,
+  isGstDocument,
   isRegistrationType,
   lessBy,
   netOf,
@@ -178,6 +182,49 @@ describe("countDocuments", () => {
     ];
     expect(countDocuments(rows, "sales")).toEqual({ invoices: 2, reversals: 1 });
     expect(countDocuments(rows, "purchase")).toEqual({ invoices: 1, reversals: 0 });
+  });
+});
+
+describe("credit and debit notes in the event rows (D-068)", () => {
+  const rows = [
+    row({ ratePercent: "5.000" }),
+    row({ document: "reversal", number: "JV-1" }),
+    // a credit note against INV-1, with two rates, and the reversal of another note
+    row({ document: "note", number: "CN-1", date: "2026-12-05", taxable: "-100.00", cgst: "-9.00", sgst: "-9.00" }),
+    row({ document: "note", number: "CN-1", date: "2026-12-05", ratePercent: "5.000", invoiceTotal: null }),
+    row({ document: "note_reversal", number: "JV-2", date: "2026-12-07", taxable: "100.00" }),
+    // a debit note against a bill
+    row({ kind: "purchase", document: "note", number: "DN-1", invoiceNumber: "B-1", date: "2026-12-06" }),
+  ];
+
+  it("does not mistake a note row for an invoice or for the reversal of one", () => {
+    expect(countDocuments(rows, "sales")).toEqual({ invoices: 1, reversals: 1 });
+    expect(countDocuments(rows, "purchase")).toEqual({ invoices: 0, reversals: 0 });
+  });
+
+  it("counts a note once however many rate rows it has, apart from its reversals and by kind", () => {
+    expect(countNotes(rows, "sales")).toEqual({ notes: 1, noteReversals: 1 });
+    expect(countNotes(rows, "purchase")).toEqual({ notes: 1, noteReversals: 0 });
+    expect(countNotes([row()], "sales")).toEqual({ notes: 0, noteReversals: 0 });
+  });
+
+  it("knows the four documents and labels a note by the kind of its invoice", () => {
+    expect([...GST_DOCUMENTS]).toEqual(["invoice", "reversal", "note", "note_reversal"]);
+    for (const d of GST_DOCUMENTS) expect(isGstDocument(d)).toBe(true);
+    for (const bad of ["Invoice", "credit_note", "", null, undefined, 3]) expect(isGstDocument(bad)).toBe(false);
+    expect(documentLabel({ document: "invoice", kind: "sales" })).toBe("Invoice");
+    expect(documentLabel({ document: "reversal", kind: "purchase" })).toBe("Reversal");
+    expect(documentLabel({ document: "note", kind: "sales" })).toBe("Credit note");
+    expect(documentLabel({ document: "note", kind: "purchase" })).toBe("Debit note");
+    expect(documentLabel({ document: "note_reversal", kind: "sales" })).toBe("Note reversal");
+  });
+
+  it("sums a note against its invoice: the signed rows net to the invoice less the note", () => {
+    const sales = summariseByRate([
+      row({ taxable: "1000.00", cgst: "90.00", sgst: "90.00" }),
+      row({ document: "note", taxable: "-400.00", cgst: "-36.00", sgst: "-36.00" }),
+    ]);
+    expect(sales.total).toEqual({ taxable: "600.00", cgst: "54.00", sgst: "54.00", igst: "0.00", tax: "108.00" });
   });
 });
 

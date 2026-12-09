@@ -33,6 +33,9 @@ export const NAV_GROUPS: readonly NavGroupDef[] = [
     items: [
       { path: "/vouchers", label: "Vouchers", icon: "receipt", needs: ["vouchers.view"] },
       { path: "/invoices", label: "Invoices", icon: "file-text", needs: ["vouchers.view"] },
+      // Phase 3d (D-068): a credit or debit note is raised from a posted invoice or bill; no new permission exists for them.
+      { path: "/credit-notes", label: "Credit notes", icon: "trending-down", needs: ["vouchers.view"] },
+      { path: "/debit-notes", label: "Debit notes", icon: "trending-up", needs: ["vouchers.view"] },
       { path: "/parties", label: "Parties", icon: "users", needs: ["accounts.view"] },
       { path: "/items", label: "Items", icon: "folder", needs: ["accounts.view"] },
       { path: "/stock", label: "Stock", icon: "landmark", needs: ["vouchers.view"] },

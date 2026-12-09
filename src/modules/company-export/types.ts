@@ -269,6 +269,73 @@ export interface InvoiceTaxLineRow {
   igst: string;
 }
 
+/**
+ * A credit or debit note (`credit_debit_notes`, Phase 3d): the header with the invoice or bill it is against, the reason and the GST
+ * snapshot taken over from that original. The note's voucher, postings and stock movements are in the voucher files already.
+ */
+export interface NoteRow {
+  voucherId: string;
+  kind: string;
+  number: string | null;
+  date: string;
+  status: string;
+  originalVoucherId: string;
+  originalNumber: string | null;
+  partyId: string;
+  partyName: string;
+  reason: string;
+  subtotal: string;
+  taxTotal: string;
+  roundOff: string;
+  total: string;
+  gstTaxed: boolean;
+  taxRounding: string | null;
+  placeOfSupply: string | null;
+  companyGstin: string | null;
+  companyState: string | null;
+  partyGstin: string | null;
+  partyState: string | null;
+}
+
+/** One line of a note against one line of its original: `mode` is `quantity` (goods) or `amount` (an allowance, no quantity or rate). */
+export interface NoteLineRow {
+  voucherId: string;
+  noteNumber: string | null;
+  kind: string;
+  lineNo: number;
+  originalLineNo: number;
+  mode: string;
+  description: string;
+  itemId: string | null;
+  itemName: string | null;
+  quantity: string | null;
+  rate: string | null;
+  amount: string;
+  ledgerId: string;
+  ledgerName: string;
+  hsnSac: string | null;
+  taxRateId: string | null;
+  taxRateName: string | null;
+  taxRatePercent: string | null;
+  cgst: string | null;
+  sgst: string | null;
+  igst: string | null;
+}
+
+/** The tax of one note at one rate (`credit_debit_note_tax_lines`), the same shape as the tax of an invoice. */
+export interface NoteTaxLineRow {
+  voucherId: string;
+  noteNumber: string | null;
+  kind: string;
+  status: string;
+  date: string;
+  ratePercent: string;
+  taxable: string;
+  cgst: string;
+  sgst: string;
+  igst: string;
+}
+
 /** One trial balance: a financial year and its report (posted vouchers only). */
 export interface YearTrialBalance {
   yearLabel: string;
@@ -298,6 +365,10 @@ export interface ExportData {
   taxRates: TaxRateRow[];
   partyTax: PartyTaxRow[];
   invoiceTaxLines: InvoiceTaxLineRow[];
+  /** Credit and debit notes (Phase 3d, D-068): header, lines and tax lines. Empty for a company that raised none (header-only files). */
+  notes: NoteRow[];
+  noteLines: NoteLineRow[];
+  noteTaxLines: NoteTaxLineRow[];
   members: MemberRow[];
   trialBalances: YearTrialBalance[];
   /** The audit trail in the existing audit CSV layout, header row first. Built chunk by chunk while reading. */

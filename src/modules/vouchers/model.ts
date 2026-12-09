@@ -23,8 +23,24 @@ export type InvoiceVoucherType = (typeof INVOICE_VOUCHER_TYPES)[number];
 export const STOCK_VOUCHER_TYPES = ["stock_adjustment"] as const;
 export type StockVoucherType = (typeof STOCK_VOUCHER_TYPES)[number];
 
-/** Every type a voucher READ can return: the four creatable ones, the two invoice types and the stock adjustment. */
-export const DISPLAY_VOUCHER_TYPES = [...VOUCHER_TYPES, ...INVOICE_VOUCHER_TYPES, ...STOCK_VOUCHER_TYPES] as const;
+/**
+ * The credit note and the debit note (Phase 3d, D-068): a note against ONE posted sales invoice (credit note) or purchase
+ * bill (debit note). They are vouchers too, created and edited ONLY through `app.save_credit_debit_note_draft` (module
+ * `@/modules/credit-debit-notes`). Structure only: not verified by a Chartered Accountant.
+ */
+export const NOTE_VOUCHER_TYPES = ["credit_note", "debit_note"] as const;
+export type NoteVoucherType = (typeof NOTE_VOUCHER_TYPES)[number];
+
+/**
+ * Every type a voucher READ can return: the four creatable ones, the two invoice types, the stock adjustment and the two
+ * note types.
+ */
+export const DISPLAY_VOUCHER_TYPES = [
+  ...VOUCHER_TYPES,
+  ...INVOICE_VOUCHER_TYPES,
+  ...STOCK_VOUCHER_TYPES,
+  ...NOTE_VOUCHER_TYPES,
+] as const;
 export type DisplayVoucherType = (typeof DISPLAY_VOUCHER_TYPES)[number];
 
 /** Labels for every displayable type (a `VoucherType` is also a `DisplayVoucherType`, so one table serves both). */
@@ -36,6 +52,8 @@ export const VOUCHER_TYPE_LABELS: Readonly<Record<DisplayVoucherType, string>> =
   sales: "Sales invoice",
   purchase: "Purchase bill",
   stock_adjustment: "Stock adjustment",
+  credit_note: "Credit note",
+  debit_note: "Debit note",
 };
 
 export const VOUCHER_STATUSES = ["draft", "posted", "discarded"] as const;
@@ -60,7 +78,11 @@ export function isStockVoucherType(value: unknown): value is StockVoucherType {
   return typeof value === "string" && (STOCK_VOUCHER_TYPES as readonly string[]).includes(value);
 }
 
-/** Any type a stored voucher can have (the four, the two invoice types and the stock adjustment). */
+export function isNoteVoucherType(value: unknown): value is NoteVoucherType {
+  return typeof value === "string" && (NOTE_VOUCHER_TYPES as readonly string[]).includes(value);
+}
+
+/** Any type a stored voucher can have (the four, the two invoice types, the stock adjustment and the two note types). */
 export function isDisplayVoucherType(value: unknown): value is DisplayVoucherType {
   return typeof value === "string" && (DISPLAY_VOUCHER_TYPES as readonly string[]).includes(value);
 }

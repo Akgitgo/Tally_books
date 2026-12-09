@@ -51,6 +51,29 @@ describe("companyCrumbs", () => {
     ]);
   });
 
+  it("names the credit and debit note pages (D-068)", () => {
+    expect(crumbs("/credit-notes").map((c) => c.label)).toEqual(["Sharma Traders", "Credit notes"]);
+    expect(crumbs("/credit-notes/new").map((c) => c.label)).toEqual([
+      "Sharma Traders",
+      "Credit notes",
+      "New credit note",
+    ]);
+    expect(crumbs(`/credit-notes/${VOUCHER}`).map((c) => c.label)).toEqual([
+      "Sharma Traders",
+      "Credit notes",
+      "Details",
+    ]);
+    expect(crumbs(`/credit-notes/${VOUCHER}/print`).map((c) => c.label)).toEqual([
+      "Sharma Traders",
+      "Credit notes",
+      "Details",
+      "Print",
+    ]);
+    expect(crumbs("/debit-notes").map((c) => c.label)).toEqual(["Sharma Traders", "Debit notes"]);
+    expect(crumbs("/debit-notes/new").map((c) => c.label)).toEqual(["Sharma Traders", "Debit notes", "New debit note"]);
+    expect(crumbs(`/debit-notes/${VOUCHER}`).map((c) => c.label)).toEqual(["Sharma Traders", "Debit notes", "Details"]);
+  });
+
   it("names the quotation and order pages", () => {
     expect(crumbs("/quotations").map((c) => c.label)).toEqual(["Sharma Traders", "Quotations"]);
     expect(crumbs("/quotations/new").map((c) => c.label)).toEqual(["Sharma Traders", "Quotations", "New quotation"]);

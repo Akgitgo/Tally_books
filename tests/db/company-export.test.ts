@@ -479,6 +479,9 @@ afterAll(async () => {
       "stock_sequences",
       "stock_adjustment_lines",
       "stock_settings",
+      "credit_debit_note_tax_lines",
+      "credit_debit_note_lines",
+      "credit_debit_notes",
       "invoice_tax_lines",
       "invoice_lines",
       "invoices",
@@ -565,6 +568,9 @@ describe("the bundle", () => {
       tax_rates: await count("tax_rates", co),
       party_tax_details: await count("party_tax_details", co),
       invoice_tax_lines: await count("invoice_tax_lines", co),
+      credit_debit_notes: await count("credit_debit_notes", co),
+      credit_debit_note_lines: await count("credit_debit_note_lines", co),
+      credit_debit_note_tax_lines: await count("credit_debit_note_tax_lines", co),
     };
     auditBefore = await count("audit_log", co);
     bundle = toBundle(await exportCompany(owner, co));
@@ -582,6 +588,9 @@ describe("the bundle", () => {
       "invoices.csv",
       "invoice_lines.csv",
       "invoice_tax_lines.csv",
+      "credit_debit_notes.csv",
+      "credit_debit_note_lines.csv",
+      "credit_debit_note_tax_lines.csv",
       "items.csv",
       "stock_movements.csv",
       "stock_adjustment_lines.csv",
@@ -618,6 +627,10 @@ describe("the bundle", () => {
     expect(rows("tax_rates.csv")).toBe(before.tax_rates);
     expect(rows("party_tax_details.csv")).toBe(before.party_tax_details);
     expect(rows("invoice_tax_lines.csv")).toBe(before.invoice_tax_lines);
+    // credit and debit notes (Phase 3d): the tables' rows, one for one (this company raised none; the module test exports a taxed note)
+    expect(rows("credit_debit_notes.csv")).toBe(before.credit_debit_notes);
+    expect(rows("credit_debit_note_lines.csv")).toBe(before.credit_debit_note_lines);
+    expect(rows("credit_debit_note_tax_lines.csv")).toBe(before.credit_debit_note_tax_lines);
     expect(rows("gst_registration.csv")).toBe(1);
     expect(rows("gst_ledgers.csv")).toBe(6);
     expect([before.tax_rates, before.party_tax_details, before.invoice_tax_lines]).toEqual([3, 2, 6]);
@@ -1094,6 +1107,9 @@ describe("the bundle", () => {
       "tax_rates.csv",
       "party_tax_details.csv",
       "invoice_tax_lines.csv",
+      "credit_debit_notes.csv",
+      "credit_debit_note_lines.csv",
+      "credit_debit_note_tax_lines.csv",
     ]) {
       expect(empty.files.has(name), name).toBe(true);
       expect(empty.csv(name), name).toHaveLength(1); // the header only
@@ -1180,6 +1196,9 @@ describe("the row cap", () => {
     rateRows: 1,
     partyDetailRows: 1,
     taxLineRows: 1,
+    notes: 1,
+    noteLines: 1,
+    noteTaxRows: 1,
     members: 1,
     audit: 200_000,
     auditNewest: "1",
@@ -1196,6 +1215,9 @@ describe("the row cap", () => {
       "rateRows",
       "partyDetailRows",
       "taxLineRows",
+      "notes",
+      "noteLines",
+      "noteTaxRows",
     ] as const) {
       expect(exceedsRowCap({ ...ok, [key]: 200_001 }), key).toBe(true);
     }

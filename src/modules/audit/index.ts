@@ -81,8 +81,9 @@ async function loadRows(tx: Tx, f: AuditFilters, cursor: string | null, limit: n
       SELECT a.id, a.occurred_at, a.actor_user_id, a.actor_name, a.source, a.action, a.entity_type, a.entity_id,
              a.before, a.after, a.details,
              CASE
-               WHEN a.entity_type IN ('vouchers', 'invoices') THEN a.entity_id
-               WHEN a.entity_type IN ('voucher_lines', 'invoice_lines', 'invoice_tax_lines', 'stock_adjustment_lines', 'stock_movements')
+               WHEN a.entity_type IN ('vouchers', 'invoices', 'credit_debit_notes') THEN a.entity_id
+               WHEN a.entity_type IN ('voucher_lines', 'invoice_lines', 'invoice_tax_lines', 'stock_adjustment_lines', 'stock_movements',
+                                       'credit_debit_note_lines', 'credit_debit_note_tax_lines')
                  THEN coalesce(a.after, a.before) ->> 'voucher_id'
                WHEN a.entity_type = 'voucher_reversals' THEN coalesce(a.after, a.before) ->> 'original_id'
              END AS voucher_ref

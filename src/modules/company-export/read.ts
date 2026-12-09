@@ -21,6 +21,9 @@ import type {
   LedgerRow,
   MemberRow,
   MovementRow,
+  NoteLineRow,
+  NoteRow,
+  NoteTaxLineRow,
   OpeningRow,
   PartyTaxRow,
   TaxRateRow,
@@ -64,6 +67,9 @@ export interface Fingerprint {
   rateRows: number;
   partyDetailRows: number;
   taxLineRows: number;
+  notes: number;
+  noteLines: number;
+  noteTaxRows: number;
   members: number;
   audit: number;
   auditNewest: string;
@@ -84,6 +90,9 @@ async function fingerprint(tx: Tx): Promise<Fingerprint> {
            (SELECT count(*) FROM app.tax_rates WHERE company_id = app.current_company_id())::int AS "rateRows",
            (SELECT count(*) FROM app.party_tax_details WHERE company_id = app.current_company_id())::int AS "partyDetailRows",
            (SELECT count(*) FROM app.invoice_tax_lines WHERE company_id = app.current_company_id())::int AS "taxLineRows",
+           (SELECT count(*) FROM app.credit_debit_notes WHERE company_id = app.current_company_id())::int AS notes,
+           (SELECT count(*) FROM app.credit_debit_note_lines WHERE company_id = app.current_company_id())::int AS "noteLines",
+           (SELECT count(*) FROM app.credit_debit_note_tax_lines WHERE company_id = app.current_company_id())::int AS "noteTaxRows",
            (SELECT count(*) FROM app.memberships WHERE company_id = app.current_company_id())::int AS members,
            (SELECT count(*) FROM app.audit_log WHERE company_id = app.current_company_id())::int AS audit,
            (SELECT coalesce(max(id), 0) FROM app.audit_log WHERE company_id = app.current_company_id())::text AS "auditNewest"`;
@@ -107,6 +116,9 @@ export function exceedsRowCap(f: Fingerprint): boolean {
     f.rateRows,
     f.partyDetailRows,
     f.taxLineRows,
+    f.notes,
+    f.noteLines,
+    f.noteTaxRows,
     f.members,
     f.audit,
   ].some((n) => !withinRowCap(n));
@@ -396,6 +408,56 @@ async function readInvoiceTaxLines(tx: Tx): Promise<InvoiceTaxLineRow[]> {
      ORDER BY v.voucher_date, i.kind, length(v.number), v.number, t.voucher_id, t.rate_percent`;
 }
 
+/** Credit and debit notes, drafts included (the status says so), with the number of the invoice or bill each is against. */
+async function readNotes(tx: Tx): Promise<NoteRow[]> {
+  return tx.$queryRaw<NoteRow[]>`
+    SELECT n.voucher_id::text AS "voucherId", n.kind, v.number, v.voucher_date::text AS date, v.status,
+           n.original_voucher_id::text AS "originalVoucherId", ov.number AS "originalNumber",
+           n.party_ledger_id::text AS "partyId", pl.name AS "partyName", n.reason,
+           n.subtotal::text AS subtotal, n.tax_total::text AS "taxTotal", n.round_off::text AS "roundOff",
+           n.total::text AS total, n.gst_taxed AS "gstTaxed", n.tax_rounding AS "taxRounding",
+           n.place_of_supply AS "placeOfSupply", n.company_gstin AS "companyGstin", n.company_state AS "companyState",
+           n.party_gstin AS "partyGstin", n.party_state AS "partyState"
+      FROM app.credit_debit_notes n
+      JOIN app.vouchers v ON v.company_id = n.company_id AND v.id = n.voucher_id
+      JOIN app.vouchers ov ON ov.company_id = n.company_id AND ov.id = n.original_voucher_id
+      JOIN app.ledgers pl ON pl.company_id = n.company_id AND pl.id = n.party_ledger_id
+     WHERE n.company_id = app.current_company_id()
+     ORDER BY v.voucher_date, n.kind, length(v.number), v.number, n.voucher_id`;
+}
+
+async function readNoteLines(tx: Tx): Promise<NoteLineRow[]> {
+  return tx.$queryRaw<NoteLineRow[]>`
+    SELECT nl.voucher_id::text AS "voucherId", v.number AS "noteNumber", n.kind, nl.line_no::int AS "lineNo",
+           nl.original_line_no::int AS "originalLineNo", nl.mode, nl.description, nl.item_id::text AS "itemId",
+           it.name AS "itemName", nl.quantity::text AS quantity, nl.rate::text AS rate, nl.amount::text AS amount,
+           nl.ledger_id::text AS "ledgerId", lg.name AS "ledgerName", nl.hsn_sac AS "hsnSac",
+           nl.tax_rate_id::text AS "taxRateId", tr.name AS "taxRateName",
+           nl.tax_rate_percent::numeric(6,3)::text AS "taxRatePercent",
+           nl.cgst::text AS cgst, nl.sgst::text AS sgst, nl.igst::text AS igst
+      FROM app.credit_debit_note_lines nl
+      JOIN app.credit_debit_notes n ON n.company_id = nl.company_id AND n.voucher_id = nl.voucher_id
+      JOIN app.vouchers v ON v.company_id = nl.company_id AND v.id = nl.voucher_id
+      JOIN app.ledgers lg ON lg.company_id = nl.company_id AND lg.id = nl.ledger_id
+      LEFT JOIN app.items it ON it.company_id = nl.company_id AND it.id = nl.item_id
+      LEFT JOIN app.tax_rates tr ON tr.company_id = nl.company_id AND tr.id = nl.tax_rate_id
+     WHERE nl.company_id = app.current_company_id()
+     ORDER BY v.voucher_date, n.kind, length(v.number), v.number, nl.voucher_id, nl.line_no`;
+}
+
+/** The tax of each note per rate as it was saved (drafts included: the status says so). */
+async function readNoteTaxLines(tx: Tx): Promise<NoteTaxLineRow[]> {
+  return tx.$queryRaw<NoteTaxLineRow[]>`
+    SELECT t.voucher_id::text AS "voucherId", v.number AS "noteNumber", n.kind, v.status, v.voucher_date::text AS date,
+           t.rate_percent::numeric(6,3)::text AS "ratePercent", t.taxable::text AS taxable, t.cgst::text AS cgst,
+           t.sgst::text AS sgst, t.igst::text AS igst
+      FROM app.credit_debit_note_tax_lines t
+      JOIN app.credit_debit_notes n ON n.company_id = t.company_id AND n.voucher_id = t.voucher_id
+      JOIN app.vouchers v ON v.company_id = t.company_id AND v.id = t.voucher_id
+     WHERE t.company_id = app.current_company_id()
+     ORDER BY v.voucher_date, n.kind, length(v.number), v.number, t.voucher_id, t.rate_percent`;
+}
+
 /** Name, role, state and the day added: NOT the e-mail address and NOT the user id (neither is selected). */
 async function readMembers(tx: Tx): Promise<MemberRow[]> {
   return tx.$queryRaw<MemberRow[]>`
@@ -450,6 +512,9 @@ export async function readCompanyData(tx: Tx): Promise<ReadOutcome> {
   const taxRates = await readTaxRates(tx);
   const partyTax = await readPartyTax(tx);
   const invoiceTaxLines = await readInvoiceTaxLines(tx);
+  const notes = await readNotes(tx);
+  const noteLines = await readNoteLines(tx);
+  const noteTaxLines = await readNoteTaxLines(tx);
   const members = await readMembers(tx);
   const trialBalances: YearTrialBalance[] = [];
   for (const year of years) {
@@ -475,6 +540,9 @@ export async function readCompanyData(tx: Tx): Promise<ReadOutcome> {
     [taxRates.length, after.rateRows],
     [partyTax.length, after.partyDetailRows],
     [invoiceTaxLines.length, after.taxLineRows],
+    [notes.length, after.notes],
+    [noteLines.length, after.noteLines],
+    [noteTaxLines.length, after.noteTaxRows],
     [members.length, after.members],
     [auditCsv.length - 1, after.audit],
   ];
@@ -502,6 +570,9 @@ export async function readCompanyData(tx: Tx): Promise<ReadOutcome> {
       taxRates,
       partyTax,
       invoiceTaxLines,
+      notes,
+      noteLines,
+      noteTaxLines,
       members,
       trialBalances,
       auditCsv,

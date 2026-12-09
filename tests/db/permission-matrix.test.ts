@@ -429,6 +429,43 @@ async function build(s: Scenario, roleName: SystemRoleName): Promise<Subject & {
      VALUES ($1,1,$2,$3,'in',1,10.00)`,
     [adjustmentVoucher, co, item],
   );
+  // Credit/debit notes (D-068): a draft credit note against a POSTED sales invoice (an own one, so editing the draft invoice
+  // above is never blocked by a note), with one line and one tax line, so the reads have rows.
+  const noteOriginal = (
+    await s.c.query(
+      `INSERT INTO app.vouchers (company_id, voucher_type, voucher_date, status, number, fy_id, posted_at, posted_by)
+       VALUES ($1,'sales','2026-06-03','posted','7',$2,$3,$4) RETURNING id`,
+      [co, fy, new Date(), owner.id],
+    )
+  ).rows[0].id as string;
+  await s.c.query(
+    "INSERT INTO app.invoices (voucher_id, company_id, kind, party_ledger_id, subtotal, round_off, total) VALUES ($1,$2,'sales',$3,10.00,0.00,10.00)",
+    [noteOriginal, co, partyLedger],
+  );
+  await s.c.query(
+    "INSERT INTO app.invoice_lines (voucher_id, line_no, company_id, description, quantity, rate, amount, ledger_id) VALUES ($1,1,$2,'Seed goods',1,10.00,10.00,$3)",
+    [noteOriginal, co, ledger2],
+  );
+  const noteVoucher = (
+    await s.c.query(
+      "INSERT INTO app.vouchers (company_id, voucher_type, voucher_date) VALUES ($1,'credit_note','2026-06-05') RETURNING id",
+      [co],
+    )
+  ).rows[0].id as string;
+  await s.c.query(
+    `INSERT INTO app.credit_debit_notes (voucher_id, company_id, kind, original_voucher_id, party_ledger_id, reason, subtotal, round_off, total)
+     VALUES ($1,$2,'credit_note',$3,$4,'Matrix note reason',10.00,0.00,10.00)`,
+    [noteVoucher, co, noteOriginal, partyLedger],
+  );
+  await s.c.query(
+    `INSERT INTO app.credit_debit_note_lines (voucher_id, line_no, company_id, original_voucher_id, original_line_no, mode, description, amount, ledger_id)
+     VALUES ($1,1,$2,$3,1,'amount','Seed goods',10.00,$4)`,
+    [noteVoucher, co, noteOriginal, ledger2],
+  );
+  await s.c.query(
+    "INSERT INTO app.credit_debit_note_tax_lines (voucher_id, rate_percent, company_id, taxable, cgst, sgst, igst) VALUES ($1,18,$2,10.00,0.90,0.90,0.00)",
+    [noteVoucher, co],
+  );
   await s.c.query(
     "INSERT INTO app.voucher_sequences (company_id, fy_id, voucher_type, last_number) VALUES ($1,$2,'journal',1)",
     [co, fy],
@@ -504,6 +541,21 @@ describe("every system role x every protected read: visible exactly when the rol
     { what: "voucher lines", permission: "vouchers.view", sql: "SELECT count(*)::int AS n FROM app.voucher_lines" },
     { what: "invoices", permission: "vouchers.view", sql: "SELECT count(*)::int AS n FROM app.invoices" },
     { what: "invoice lines", permission: "vouchers.view", sql: "SELECT count(*)::int AS n FROM app.invoice_lines" },
+    {
+      what: "credit and debit notes",
+      permission: "vouchers.view",
+      sql: "SELECT count(*)::int AS n FROM app.credit_debit_notes",
+    },
+    {
+      what: "credit and debit note lines",
+      permission: "vouchers.view",
+      sql: "SELECT count(*)::int AS n FROM app.credit_debit_note_lines",
+    },
+    {
+      what: "credit and debit note tax lines",
+      permission: "vouchers.view",
+      sql: "SELECT count(*)::int AS n FROM app.credit_debit_note_tax_lines",
+    },
     {
       what: "invoice settings",
       permission: "vouchers.view",

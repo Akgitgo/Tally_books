@@ -423,6 +423,142 @@ export function invoiceTaxLineRows(data: ExportData): CsvCell[][] {
   return rows;
 }
 
+/** Credit and debit notes (Phase 3d): one row each, drafts included, with the invoice or bill it is against, the reason and the GST snapshot. */
+export function noteRows(data: ExportData): CsvCell[][] {
+  const rows: CsvCell[][] = [
+    [
+      "Voucher id",
+      "Kind",
+      "Number",
+      "Date",
+      "Status",
+      "Against voucher id",
+      "Against number",
+      "Party ledger id",
+      "Party",
+      "Reason",
+      "Subtotal",
+      "Round off",
+      "Total",
+      "Tax total",
+      "GST taxed",
+      "Tax rounding option",
+      "Place of supply (state code)",
+      "Place of supply (state)",
+      "Company GSTIN",
+      "Company state code",
+      "Party GSTIN",
+      "Party state code",
+    ],
+  ];
+  for (const n of data.notes) {
+    rows.push([
+      n.voucherId,
+      n.kind,
+      n.number,
+      n.date,
+      n.status,
+      n.originalVoucherId,
+      n.originalNumber,
+      n.partyId,
+      n.partyName,
+      n.reason,
+      csvAmount(n.subtotal),
+      csvAmount(n.roundOff),
+      csvAmount(n.total),
+      csvAmount(n.taxTotal),
+      yesNo(n.gstTaxed),
+      n.taxRounding,
+      n.placeOfSupply,
+      gstStateName(n.placeOfSupply),
+      n.companyGstin,
+      n.companyState,
+      n.partyGstin,
+      n.partyState,
+    ]);
+  }
+  return rows;
+}
+
+/** The lines of every note: the line of the original it is raised against, goods (quantity and rate) or an allowance (amount only). */
+export function noteLineRows(data: ExportData): CsvCell[][] {
+  const rows: CsvCell[][] = [
+    [
+      "Voucher id",
+      "Note number",
+      "Kind",
+      "Line",
+      "Against line",
+      "Mode",
+      "Description",
+      "Item id",
+      "Item",
+      "Quantity",
+      "Rate",
+      "Amount",
+      "Ledger id",
+      "Ledger",
+      "HSN/SAC",
+      "Tax rate id",
+      "Tax rate",
+      "Tax rate (%)",
+      "Taxable value",
+      "CGST",
+      "SGST",
+      "IGST",
+    ],
+  ];
+  for (const l of data.noteLines) {
+    rows.push([
+      l.voucherId,
+      l.noteNumber,
+      l.kind,
+      String(l.lineNo),
+      String(l.originalLineNo),
+      l.mode,
+      l.description,
+      l.itemId,
+      l.itemName,
+      num(l.quantity),
+      num(l.rate),
+      csvAmount(l.amount),
+      l.ledgerId,
+      l.ledgerName,
+      l.hsnSac,
+      l.taxRateId,
+      l.taxRateName,
+      num(l.taxRatePercent),
+      l.taxRateId === null ? "" : csvAmount(l.amount),
+      num(l.cgst),
+      num(l.sgst),
+      num(l.igst),
+    ]);
+  }
+  return rows;
+}
+
+/** The tax of each note per rate, as saved with the note: one row per note and rate, CGST, SGST and IGST in columns. */
+export function noteTaxLineRows(data: ExportData): CsvCell[][] {
+  const rows: CsvCell[][] = [
+    ["Voucher id", "Note number", "Kind", "Status", "Date", "Tax rate (%)", "Taxable value", "CGST", "SGST", "IGST"],
+  ];
+  for (const t of data.noteTaxLines) {
+    rows.push([
+      t.voucherId,
+      t.noteNumber,
+      t.kind,
+      t.status,
+      t.date,
+      csvAmount(t.ratePercent),
+      csvAmount(t.taxable),
+      csvAmount(t.cgst),
+      csvAmount(t.sgst),
+      csvAmount(t.igst),
+    ]);
+  }
+  return rows;
+}
+
 /** The registration as recorded: one row, or only the header for a company that recorded none. */
 export function gstRegistrationRows(data: ExportData): CsvCell[][] {
   const rows: CsvCell[][] = [
@@ -671,6 +807,24 @@ export function buildExportFiles(data: ExportData): ExportFile[] {
       description:
         "The tax of each invoice and bill, one row per invoice and tax rate: the taxable value and the CGST, SGST and IGST saved with the invoice. Drafts are included (see Status).",
       rows: invoiceTaxLineRows(data),
+    },
+    {
+      name: "credit_debit_notes.csv",
+      description:
+        "Credit notes (against a sales invoice) and debit notes (against a purchase bill), one row each, including drafts (see Status): the invoice or bill each is against, the reason, the amounts and the GST details taken over from that invoice or bill. The note's own voucher and postings are also in vouchers.csv and voucher_lines.csv.",
+      rows: noteRows(data),
+    },
+    {
+      name: "credit_debit_note_lines.csv",
+      description:
+        "The lines of every credit and debit note: the line of the invoice or bill it is raised against, goods (quantity at the original rate) or an allowance (an amount only, no quantity or rate), with the tax rate and HSN/SAC copied from the original line.",
+      rows: noteLineRows(data),
+    },
+    {
+      name: "credit_debit_note_tax_lines.csv",
+      description:
+        "The tax of each credit and debit note, one row per note and tax rate: the taxable value and the CGST, SGST and IGST saved with the note. Drafts are included (see Status).",
+      rows: noteTaxLineRows(data),
     },
     {
       name: "items.csv",

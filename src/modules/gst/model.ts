@@ -98,12 +98,16 @@ export function chargesTax(registration: { type: string; gstin: string | null } 
 export interface GstEventRow {
   /** "sales" (outward) or "purchase" (inward). */
   kind: "sales" | "purchase";
-  /** "invoice" = the invoice itself, dated by its own date; "reversal" = its reversal voucher, negative, dated by the reversal. */
-  document: "invoice" | "reversal";
-  /** The document's own number (the invoice's, or the reversal voucher's) and date. */
+  /**
+   * "invoice" = the invoice itself, dated by its own date; "reversal" = its reversal voucher, negative, dated by the reversal.
+   * "note" = a credit note (against a sales invoice) or a debit note (against a purchase bill), negative, dated by the note's own
+   * date; "note_reversal" = the reversal voucher of a note, positive, dated by the reversal (Phase 3d, D-068).
+   */
+  document: GstDocument;
+  /** The document's own number (the invoice's, the note's, or the reversal voucher's) and date. */
   number: string | null;
   date: string;
-  /** The invoice this row is about (for a reversal row: the invoice that was reversed). */
+  /** The invoice this row is about (for a reversal row: the invoice that was reversed; for a note row: the invoice the note is against). */
   invoiceNumber: string | null;
   invoiceDate: string;
   partyName: string;
@@ -118,8 +122,16 @@ export interface GstEventRow {
   cgst: string;
   sgst: string;
   igst: string;
-  /** The whole invoice's total (signed); only on the first rate row of an invoice, `null` on the others (so a column adds up). */
+  /** The whole document's total (signed); only on the first rate row of a document, `null` on the others (so a column adds up). */
   invoiceTotal: string | null;
+}
+
+/** What a GST event row is: an invoice, its reversal, a credit or debit note, or the reversal of a note. */
+export const GST_DOCUMENTS = ["invoice", "reversal", "note", "note_reversal"] as const;
+export type GstDocument = (typeof GST_DOCUMENTS)[number];
+
+export function isGstDocument(value: unknown): value is GstDocument {
+  return typeof value === "string" && (GST_DOCUMENTS as readonly string[]).includes(value);
 }
 
 /** The rows of one rate, summed. */
@@ -227,10 +239,45 @@ export function countDocuments(
   const seenReversals = new Set<string>();
   for (const row of rows) {
     if (row.kind !== kind) continue;
+    // A note row belongs to `countNotes`: it is neither an invoice nor the reversal of one.
+    if (row.document !== "invoice" && row.document !== "reversal") continue;
     const key = `${row.invoiceDate}|${row.invoiceNumber ?? ""}|${row.number ?? ""}`;
     (row.document === "invoice" ? seenInvoices : seenReversals).add(key);
   }
   return { invoices: seenInvoices.size, reversals: seenReversals.size };
+}
+
+/**
+ * Counts of the credit/debit notes behind the rows and of the reversals of notes (a note with several rates is still one document).
+ * Kept apart from `countDocuments`, whose result is unchanged by notes.
+ */
+export function countNotes(
+  rows: readonly GstEventRow[],
+  kind: "sales" | "purchase",
+): { notes: number; noteReversals: number } {
+  const seenNotes = new Set<string>();
+  const seenReversals = new Set<string>();
+  for (const row of rows) {
+    if (row.kind !== kind) continue;
+    if (row.document !== "note" && row.document !== "note_reversal") continue;
+    const key = `${row.date}|${row.invoiceNumber ?? ""}|${row.number ?? ""}`;
+    (row.document === "note" ? seenNotes : seenReversals).add(key);
+  }
+  return { notes: seenNotes.size, noteReversals: seenReversals.size };
+}
+
+/** The label of a row's document in a register: an invoice, a reversal, a credit note (outward), a debit note (inward). */
+export function documentLabel(row: Pick<GstEventRow, "document" | "kind">): string {
+  switch (row.document) {
+    case "invoice":
+      return "Invoice";
+    case "reversal":
+      return "Reversal";
+    case "note":
+      return row.kind === "sales" ? "Credit note" : "Debit note";
+    case "note_reversal":
+      return "Note reversal";
+  }
 }
 
 /** "Intra-State" or "Inter-State": the place of supply against the company's state, in the words of the register. */

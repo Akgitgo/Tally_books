@@ -144,6 +144,19 @@ export const KG_MESSAGES = {
     "An invoice or bill draft was already created from this document. Discard that draft first to create another.",
   kg_document_ledger_required: "Choose the ledger that the lines of the new invoice or bill are posted to.",
   kg_document_total_zero: "The total is zero after rounding to the whole rupee. Add or increase a line.",
+  // Credit notes and debit notes (Phase 3d, D-068): structure only, not CA-verified.
+  kg_note_original_unavailable:
+    "The invoice or bill this note answers must be posted and not reversed. A draft, a discarded or a reversed one cannot have a note.",
+  kg_note_date_before_original: "A credit or debit note cannot be dated before the invoice or bill it answers.",
+  kg_note_lines_invalid:
+    "A credit or debit note needs 1 to 100 lines, each answering a line of the original: goods by quantity, or an allowance by amount.",
+  kg_note_exceeds_original:
+    "That is more than is left on the original. The notes together cannot exceed the quantity or the amount of an invoice or bill line.",
+  kg_note_amount_on_stock_line:
+    "A supplier price reduction on stocked goods is not supported yet. Send the goods back by quantity instead.",
+  kg_note_reason_required: "Give a reason of 5 to 200 characters, without control characters.",
+  kg_original_has_notes:
+    "This invoice or bill has credit or debit notes that are not reversed. Reverse the notes first, then reverse the invoice or bill.",
 } as const;
 
 export type KgToken = keyof typeof KG_MESSAGES;

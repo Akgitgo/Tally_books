@@ -969,3 +969,81 @@ describe("GST (D-065)", () => {
     ).toEqual(["cgst", "rate_percent", "taxable"]);
   });
 });
+
+describe("credit and debit notes (D-068)", () => {
+  it("lists the three note tables as filters, with plain labels", () => {
+    const labels: Readonly<Record<string, string>> = {
+      credit_debit_notes: "Credit and debit notes",
+      credit_debit_note_lines: "Credit and debit note lines",
+      credit_debit_note_tax_lines: "Credit and debit note tax lines",
+    };
+    for (const [entity, label] of Object.entries(labels)) {
+      expect(ENTITY_FILTERS).toContain(entity);
+      expect(entityLabel(entity)).toBe(label);
+    }
+  });
+
+  it("says what happened to a note header, naming the kind and the number", () => {
+    expect(
+      sentenceOf(rec({ entityType: "credit_debit_notes", after: { kind: "credit_note" }, voucherNumber: "CN-1" })),
+    ).toBe("Saved draft credit note CN-1");
+    expect(sentenceOf(rec({ entityType: "credit_debit_notes", after: { kind: "debit_note" } }))).toBe(
+      "Saved draft debit note",
+    );
+    expect(
+      sentenceOf(
+        rec({
+          entityType: "credit_debit_notes",
+          action: "update",
+          before: { kind: "debit_note", reason: "a" },
+          after: { kind: "debit_note", reason: "b" },
+          voucherNumber: "DN-2",
+        }),
+      ),
+    ).toBe("Changed debit note DN-2");
+    expect(
+      sentenceOf(rec({ entityType: "credit_debit_notes", action: "delete", before: { kind: "credit_note" } })),
+    ).toBe("Deleted credit note");
+  });
+
+  it("names the note a line or a tax line belongs to", () => {
+    const base = { voucherType: "credit_note", voucherNumber: "CN-4" };
+    expect(sentenceOf(rec({ ...base, entityType: "credit_debit_note_lines" }))).toBe(
+      "Added a line to credit note CN-4",
+    );
+    expect(sentenceOf(rec({ ...base, entityType: "credit_debit_note_lines", action: "delete" }))).toBe(
+      "Removed a line from credit note CN-4",
+    );
+    expect(sentenceOf(rec({ voucherType: "debit_note", entityType: "credit_debit_note_tax_lines" }))).toBe(
+      "Added a tax line to a draft debit note",
+    );
+    expect(sentenceOf(rec({ ...base, entityType: "credit_debit_note_tax_lines", action: "delete" }))).toBe(
+      "Removed a tax line from credit note CN-4",
+    );
+  });
+
+  it("words a draft and a posted note voucher, and reads the amount of a header and a line", () => {
+    expect(sentenceOf(rec({ entityType: "vouchers", after: { voucher_type: "credit_note" } }))).toBe(
+      "Created draft credit note",
+    );
+    expect(
+      sentenceOf(
+        rec({
+          entityType: "vouchers",
+          action: "update",
+          before: { voucher_type: "debit_note", status: "draft" },
+          after: { voucher_type: "debit_note", status: "posted", number: "DN-1" },
+        }),
+      ),
+    ).toBe("Posted debit note DN-1");
+    expect(extractAmount(rec({ entityType: "credit_debit_notes", after: { total: "1180.00" } }))).toBe("1180.00");
+    expect(extractAmount(rec({ entityType: "credit_debit_note_lines", after: { amount: "250.50" } }))).toBe("250.50");
+    expect(extractAmount(rec({ entityType: "credit_debit_notes", after: { total: "0.00" } }))).toBeNull();
+  });
+
+  it("labels the note fields", () => {
+    expect(fieldLabel("credit_debit_notes", "reason")).toBe("Reason");
+    expect(fieldLabel("credit_debit_note_lines", "original_line_no")).toBe("Line of the original");
+    expect(fieldLabel("credit_debit_note_lines", "mode")).toBe("Raised by");
+  });
+});

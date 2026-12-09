@@ -14,6 +14,7 @@ import { gstStateLabel } from "@/lib/gst/states";
 import { parseRateMilli } from "@/lib/money";
 import {
   compareRates,
+  documentLabel,
   HSN_TAX_NOTE,
   lessBy,
   NOT_CA_VERIFIED_NOTE,
@@ -57,7 +58,11 @@ function preamble(title: string, company: { gstin: string | null }, period: { fr
 const amount = (text: string | null): CsvCell => (text === null ? "" : csvAmount(text));
 const rate = (text: string): CsvCell => csvAmount(text);
 
-/** The register of one kind: one row per document and rate, an invoice dated in the period (+) or a reversal dated in it (-). */
+/**
+ * The register of one kind: one row per document and rate, an invoice dated in the period (+) or a reversal dated in it (-). A
+ * credit note (sales register) or a debit note (purchase register) is a labelled row of its own, negative (Phase 3d, D-068); the
+ * reversal of a note is positive.
+ */
 function register(
   kind: "sales" | "purchase",
   events: readonly GstEventRow[],
@@ -89,7 +94,7 @@ function register(
   const own = events.filter((e) => e.kind === kind);
   for (const e of own) {
     rows.push([
-      e.document === "invoice" ? "Invoice" : "Reversal",
+      documentLabel(e),
       e.number ?? "",
       e.date,
       e.invoiceNumber ?? "",
@@ -128,6 +133,13 @@ function register(
   rows.push([
     "A reversal row is the same figures with the opposite sign, in the period of the reversal voucher's date.",
   ]);
+  if (own.some((e) => e.document === "note" || e.document === "note_reversal")) {
+    rows.push([
+      kind === "sales"
+        ? "A credit note row is negative, dated by the note; its Invoice number and Invoice date are those of the invoice it is against. A note reversal row is positive."
+        : "A debit note row is negative, dated by the note; its Invoice number and Invoice date are those of the bill it is against. A note reversal row is positive.",
+    ]);
+  }
   return rows;
 }
 

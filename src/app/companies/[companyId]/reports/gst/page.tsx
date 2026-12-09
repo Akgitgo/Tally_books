@@ -171,6 +171,12 @@ function Report({ companyId, report, period }: { companyId: string; report: GstR
         <p className="text-muted-foreground text-[13px]">
           {outward.invoices} invoice(s) and {outward.reversals} reversal(s) in the period.
         </p>
+        {outward.notes + outward.noteReversals > 0 ? (
+          <p className="text-muted-foreground text-[13px]" data-testid="gst-outward-notes">
+            {outward.notes} credit note(s) are in these figures, as negative amounts
+            {outward.noteReversals > 0 ? `; ${outward.noteReversals} note reversal(s) add them back` : ""}.
+          </p>
+        ) : null}
       </section>
 
       <section aria-labelledby="gst-inward-heading" className="space-y-2">
@@ -181,6 +187,12 @@ function Report({ companyId, report, period }: { companyId: string; report: GstR
         <p className="text-muted-foreground text-[13px]">
           {inward.invoices} bill(s) and {inward.reversals} reversal(s) in the period.
         </p>
+        {inward.notes + inward.noteReversals > 0 ? (
+          <p className="text-muted-foreground text-[13px]" data-testid="gst-inward-notes">
+            {inward.notes} debit note(s) are in these figures, as negative amounts
+            {inward.noteReversals > 0 ? `; ${inward.noteReversals} note reversal(s) add them back` : ""}.
+          </p>
+        ) : null}
       </section>
 
       <section aria-labelledby="gst-net-heading" className="space-y-2">

@@ -34,6 +34,7 @@ export const READING_NOTES: readonly string[] = [
   "A posted voucher is never edited: a correction is a reversal voucher and a replacement voucher, both listed (see the reversal and replacement columns of vouchers.csv).",
   "Id columns are internal references that join the files (for example the Voucher id of voucher_lines.csv is the Id of vouchers.csv). They are not account or user ids.",
   "GST: a tax rate is a percentage with three decimals (18.000). The tax of each invoice is in invoice_tax_lines.csv, one row per invoice and rate with CGST, SGST and IGST in columns; the tax of a single line is in invoice_lines.csv only for invoices saved under the 'Round each tax line' option. GSTINs, state codes and HSN/SAC codes are text: a spreadsheet may drop a leading zero when it opens the file, the file itself keeps it. The GST working rules in the application have not been verified by a Chartered Accountant.",
+  "Credit notes and debit notes: credit_debit_notes.csv lists them (the invoice or bill each is against, the reason, the amounts), credit_debit_note_lines.csv their lines and credit_debit_note_tax_lines.csv their tax by rate. A note is also an ordinary voucher, listed in vouchers.csv and voucher_lines.csv, and its goods movements are in stock_movements.csv. A note reduces the invoice or bill it is against; the invoice or bill itself is never changed. The note rules have not been verified by a Chartered Accountant.",
 ];
 
 export interface ManifestFile {

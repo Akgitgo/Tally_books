@@ -5,10 +5,12 @@ import {
   INVOICE_VOUCHER_TYPES,
   isDisplayVoucherType,
   isInvoiceVoucherType,
+  isNoteVoucherType,
   isStockVoucherType,
   isVoucherNotice,
   isVoucherStatus,
   isVoucherType,
+  NOTE_VOUCHER_TYPES,
   numberLabel,
   readableDate,
   readableDateTime,
@@ -42,17 +44,34 @@ describe("voucher vocabulary", () => {
       "sales",
       "purchase",
       "stock_adjustment",
+      "credit_note",
+      "debit_note",
     ]);
     expect(isStockVoucherType("stock_adjustment")).toBe(true);
     for (const t of VOUCHER_TYPES) expect(isStockVoucherType(t)).toBe(false);
     for (const t of INVOICE_VOUCHER_TYPES) expect(isStockVoucherType(t)).toBe(false);
+    // the credit and debit notes (Phase 3d) are display-only too: created only by app.save_credit_debit_note_draft
+    expect(NOTE_VOUCHER_TYPES).toEqual(["credit_note", "debit_note"]);
+    for (const t of NOTE_VOUCHER_TYPES) {
+      expect(isNoteVoucherType(t)).toBe(true);
+      expect(isDisplayVoucherType(t)).toBe(true);
+      expect(isVoucherType(t)).toBe(false);
+      expect(isInvoiceVoucherType(t)).toBe(false);
+      expect(isStockVoucherType(t)).toBe(false);
+    }
+    for (const t of [...VOUCHER_TYPES, ...INVOICE_VOUCHER_TYPES, "stock_adjustment"])
+      expect(isNoteVoucherType(t)).toBe(false);
+    expect(VOUCHER_TYPE_LABELS.credit_note).toBe("Credit note");
+    expect(VOUCHER_TYPE_LABELS.debit_note).toBe("Debit note");
     for (const t of DISPLAY_VOUCHER_TYPES) expect(isDisplayVoucherType(t)).toBe(true);
     for (const t of INVOICE_VOUCHER_TYPES) {
       expect(isInvoiceVoucherType(t)).toBe(true);
       expect(isVoucherType(t)).toBe(false); // creatable only through the invoice functions
     }
     for (const t of VOUCHER_TYPES) expect(isInvoiceVoucherType(t)).toBe(false);
-    for (const bad of ["Sales", "credit_note", "", null, undefined, 3]) expect(isDisplayVoucherType(bad)).toBe(false);
+    for (const bad of ["Sales", "credit-note", "Credit_note", "", null, undefined, 3]) {
+      expect(isDisplayVoucherType(bad)).toBe(false);
+    }
     expect(VOUCHER_TYPE_LABELS.sales).toBe("Sales invoice");
     expect(VOUCHER_TYPE_LABELS.purchase).toBe("Purchase bill");
   });

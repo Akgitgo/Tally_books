@@ -155,6 +155,11 @@ interface OpenInvoiceRow {
 /**
  * The posted invoices of one kind that are NOT reversed as at `asOf` (a reversal counts only once its own date has come),
  * oldest first. `asOf` null = no date limit. `partyIds` null = every party.
+ *
+ * `total` is the invoice's total LESS the total of every live credit note (sales) or debit note (purchase) raised against it
+ * (Phase 3d, D-068, option B): a note that is posted, dated on or before `asOf` and not reversed as at `asOf` (a note's reversal
+ * counts only once its own date has come). The party ledger already carries the note, so the open amounts keep adding up to what
+ * the party owes. An invoice the notes bring to nothing is not open any more. With no notes the rows are exactly what they were.
  */
 async function loadOpenInvoices(
   tx: Tx,
@@ -166,19 +171,34 @@ async function loadOpenInvoices(
   const ids = partyIds === null ? [] : [...partyIds];
   if (!everyone && ids.length === 0) return [];
   return tx.$queryRaw<OpenInvoiceRow[]>`
-    SELECT i.party_ledger_id::text AS party_id, v.id::text AS id, v.number, v.voucher_date::text AS date,
-           i.due_date::text AS due_date, i.total::numeric(18,2)::text AS total
-      FROM app.invoices i
-      JOIN app.vouchers v ON v.company_id = i.company_id AND v.id = i.voucher_id
-     WHERE i.company_id = app.current_company_id() AND i.kind = ${kind}::text AND v.status = 'posted'
-       AND (${everyone}::boolean OR i.party_ledger_id = ANY(${ids}::uuid[]))
-       AND (${asOf}::date IS NULL OR v.voucher_date <= ${asOf}::date)
-       AND NOT EXISTS (
-             SELECT 1 FROM app.voucher_reversals r
-               JOIN app.vouchers rv ON rv.company_id = r.company_id AND rv.id = r.reversal_id
-              WHERE r.company_id = v.company_id AND r.original_id = v.id
-                AND (${asOf}::date IS NULL OR rv.voucher_date <= ${asOf}::date))
-     ORDER BY v.voucher_date, v.posted_at, v.id`;
+    SELECT o.party_id, o.id, o.number, o.date, o.due_date, o.total::numeric(18,2)::text AS total
+      FROM (
+        SELECT i.party_ledger_id::text AS party_id, v.id::text AS id, v.number, v.voucher_date::text AS date,
+               i.due_date::text AS due_date, v.voucher_date AS sort_date, v.posted_at AS sort_posted_at, v.id AS sort_id,
+               greatest(i.total - coalesce((
+                 SELECT sum(n.total)
+                   FROM app.credit_debit_notes n
+                   JOIN app.vouchers nv ON nv.company_id = n.company_id AND nv.id = n.voucher_id
+                  WHERE n.company_id = i.company_id AND n.original_voucher_id = v.id AND nv.status = 'posted'
+                    AND (${asOf}::date IS NULL OR nv.voucher_date <= ${asOf}::date)
+                    AND NOT EXISTS (
+                          SELECT 1 FROM app.voucher_reversals nr
+                            JOIN app.vouchers nrv ON nrv.company_id = nr.company_id AND nrv.id = nr.reversal_id
+                           WHERE nr.company_id = nv.company_id AND nr.original_id = nv.id
+                             AND (${asOf}::date IS NULL OR nrv.voucher_date <= ${asOf}::date))), 0), 0) AS total
+          FROM app.invoices i
+          JOIN app.vouchers v ON v.company_id = i.company_id AND v.id = i.voucher_id
+         WHERE i.company_id = app.current_company_id() AND i.kind = ${kind}::text AND v.status = 'posted'
+           AND (${everyone}::boolean OR i.party_ledger_id = ANY(${ids}::uuid[]))
+           AND (${asOf}::date IS NULL OR v.voucher_date <= ${asOf}::date)
+           AND NOT EXISTS (
+                 SELECT 1 FROM app.voucher_reversals r
+                   JOIN app.vouchers rv ON rv.company_id = r.company_id AND rv.id = r.reversal_id
+                  WHERE r.company_id = v.company_id AND r.original_id = v.id
+                    AND (${asOf}::date IS NULL OR rv.voucher_date <= ${asOf}::date))
+      ) o
+     WHERE o.total > 0
+     ORDER BY o.sort_date, o.sort_posted_at, o.sort_id`;
 }
 
 /**
@@ -1294,6 +1314,11 @@ export interface AgeingReport {
   totals: { balance: string; outstanding: string; earlier: string; buckets: Record<AgeBucket, string> };
   /** The sentence the screen must show: payments are matched to the oldest invoices first. */
   rule: string;
+  /**
+   * A live credit note (receivables) or debit note (payables) dated on or before `asOf` exists: the invoices above are shown
+   * at their total LESS those notes (D-068), and the screen says so in one extra sentence. `false` (or absent) with no notes.
+   */
+  notesApplied?: boolean;
 }
 
 /**
@@ -1370,6 +1395,17 @@ export async function getAgeing(
       });
     }
 
+    const [notes] = await tx.$queryRaw<{ applied: boolean }[]>`
+      SELECT EXISTS (
+        SELECT 1 FROM app.credit_debit_notes n
+          JOIN app.vouchers nv ON nv.company_id = n.company_id AND nv.id = n.voucher_id
+         WHERE n.company_id = app.current_company_id() AND n.kind = ${kind === "sales" ? "credit_note" : "debit_note"}::text
+           AND nv.status = 'posted' AND nv.voucher_date <= ${asOf}::date
+           AND NOT EXISTS (
+                 SELECT 1 FROM app.voucher_reversals nr
+                   JOIN app.vouchers nrv ON nrv.company_id = nr.company_id AND nrv.id = nr.reversal_id
+                  WHERE nr.company_id = nv.company_id AND nr.original_id = nv.id AND nrv.voucher_date <= ${asOf}::date)
+      ) AS applied`;
     const sum = (pick: (p: AgeingParty) => string): string =>
       Money.sum(parties.map((p) => Money.parse(pick(p)))).toString();
     return {
@@ -1383,6 +1419,7 @@ export async function getAgeing(
         buckets: Object.fromEntries(AGE_BUCKETS.map((b) => [b, sum((p) => p.buckets[b])])) as Record<AgeBucket, string>,
       },
       rule: AGEING_RULE_NOTE,
+      notesApplied: notes?.applied === true,
     };
   });
 }

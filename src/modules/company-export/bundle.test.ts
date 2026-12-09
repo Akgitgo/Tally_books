@@ -20,7 +20,7 @@ describe("buildBundle", () => {
     const { entries } = built();
     expect(entries.slice(0, 2).map((e) => e.name)).toEqual(["README.txt", "manifest.json"]);
     const csv = entries.slice(2);
-    expect(csv).toHaveLength(21); // sixteen books files and the five GST files
+    expect(csv).toHaveLength(24); // nineteen books files (three of them the credit and debit notes) and the five GST files
     for (const entry of csv) {
       expect(Array.from(entry.data.subarray(0, 3)), entry.name).toEqual([0xef, 0xbb, 0xbf]);
       expect(text(entry.data), entry.name).toMatch(/\r\n$/);
@@ -80,6 +80,10 @@ describe("buildBundle", () => {
     expect(rows("tax_rates.csv")).toBe(3);
     expect(rows("party_tax_details.csv")).toBe(1);
     expect(rows("invoice_tax_lines.csv")).toBe(1);
+    // Phase 3d: the credit and debit notes, their lines and their tax
+    expect(rows("credit_debit_notes.csv")).toBe(1);
+    expect(rows("credit_debit_note_lines.csv")).toBe(1);
+    expect(rows("credit_debit_note_tax_lines.csv")).toBe(1);
     for (const name of ["gst_registration.csv", "gst_ledgers.csv", "tax_rates.csv", "party_tax_details.csv"]) {
       const entry = entries.find((e) => e.name === name)!;
       expect(Array.from(entry.data.subarray(0, 3)), name).toEqual([0xef, 0xbb, 0xbf]);
@@ -89,7 +93,16 @@ describe("buildBundle", () => {
   });
 
   it("a company with no GST records still gets the five GST files (header only) and the same manifest", () => {
-    const none = sampleData({ gstRegistration: null, gstLedgers: [], taxRates: [], partyTax: [], invoiceTaxLines: [] });
+    const none = sampleData({
+      gstRegistration: null,
+      gstLedgers: [],
+      taxRates: [],
+      partyTax: [],
+      invoiceTaxLines: [],
+      notes: [],
+      noteLines: [],
+      noteTaxLines: [],
+    });
     const result = buildBundle(none, MOMENT);
     if (result.kind !== "ok") throw new Error("expected a bundle");
     const rowsOf = (name: string): number | null => result.bundle.files.find((f) => f.name === name)?.rows ?? null;
@@ -99,6 +112,9 @@ describe("buildBundle", () => {
       "tax_rates.csv",
       "party_tax_details.csv",
       "invoice_tax_lines.csv",
+      "credit_debit_notes.csv",
+      "credit_debit_note_lines.csv",
+      "credit_debit_note_tax_lines.csv",
     ])
       expect(rowsOf(name), name).toBe(0);
   });

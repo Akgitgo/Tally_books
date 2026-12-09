@@ -7,6 +7,9 @@ import {
   invoiceLineRows,
   invoiceRows,
   invoiceTaxLineRows,
+  noteLineRows,
+  noteRows,
+  noteTaxLineRows,
   itemRows,
   memberRows,
   partyRows,
@@ -57,6 +60,9 @@ describe("the files", () => {
       "invoices.csv",
       "invoice_lines.csv",
       "invoice_tax_lines.csv",
+      "credit_debit_notes.csv",
+      "credit_debit_note_lines.csv",
+      "credit_debit_note_tax_lines.csv",
       "items.csv",
       "stock_movements.csv",
       "stock_adjustment_lines.csv",
@@ -305,6 +311,39 @@ describe("the GST records (workstream H)", () => {
     expect(text).toContain(",1000.40,00000000-0000-4000-8000-000000000022,Sales,,,,,,,,\r\n");
   });
 
+  it("writes the credit and debit notes: the invoice they are against, the reason as text, the exact amounts", () => {
+    const header = noteRows(data)[0]!;
+    expect(header.slice(0, 10)).toEqual([
+      "Voucher id",
+      "Kind",
+      "Number",
+      "Date",
+      "Status",
+      "Against voucher id",
+      "Against number",
+      "Party ledger id",
+      "Party",
+      "Reason",
+    ]);
+    const text = csvOf(noteRows(data));
+    expect(text).toContain(",credit_note,CN-1,2026-07-10,posted,");
+    expect(text).toContain(",INV-2,"); // the invoice the note is against
+    expect(text).toContain("'=Price allowance"); // a typed reason that starts with = is guarded
+    expect(text).toContain(
+      ",100.00,0.00,118.00,18.00,Yes,invoice_total_only,29,Karnataka,27AAAAA0000A1Z5,27,29AAAAA0000A1Z5,29\r\n",
+    );
+  });
+
+  it("writes an allowance line with no quantity and no rate, and the tax of the note by rate", () => {
+    const lines = noteLineRows(data);
+    expect(lines[0]!.slice(3, 6)).toEqual(["Line", "Against line", "Mode"]);
+    const text = csvOf(lines);
+    expect(text).toContain(",1,1,amount,Wire 0101,,,,,100.00,"); // no item, no quantity, no rate
+    expect(text).toContain(",0101,00000000-0000-4000-8000-000000000081,GST 18%,18.000,100.00,,,\r\n");
+    const tax = csvOf(noteTaxLineRows(data));
+    expect(tax).toContain(",credit_note,posted,2026-07-10,18.000,100.00,0.00,0.00,18.00\r\n");
+  });
+
   it("puts the HSN/SAC code and the default tax rate on the item", () => {
     const rows = itemRows(data);
     expect(rows[0]!.slice(-3)).toEqual(["HSN/SAC", "Default tax rate id", "Default tax rate"]);
@@ -318,9 +357,15 @@ describe("the GST records (workstream H)", () => {
       taxRates: [],
       partyTax: [],
       invoiceTaxLines: [],
+      notes: [],
+      noteLines: [],
+      noteTaxLines: [],
     });
     const files = buildExportFiles(none);
     for (const name of [
+      "credit_debit_notes.csv",
+      "credit_debit_note_lines.csv",
+      "credit_debit_note_tax_lines.csv",
       "gst_registration.csv",
       "gst_ledgers.csv",
       "tax_rates.csv",

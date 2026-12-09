@@ -9,6 +9,7 @@ import {
   isMovementType,
   isStockNotice,
   itemMatches,
+  MOVEMENT_LABELS,
   movementHref,
   movementPath,
   openingBefore,
@@ -145,8 +146,12 @@ describe("exact figures for display", () => {
 });
 
 describe("movements and where their voucher opens", () => {
-  it("knows the four kinds", () => {
-    for (const kind of ["purchase", "sale", "adjustment", "reversal"]) expect(isMovementType(kind)).toBe(true);
+  it("knows the six kinds (the two note returns of D-068 included)", () => {
+    for (const kind of ["purchase", "sale", "adjustment", "reversal", "sale_return", "purchase_return"]) {
+      expect(isMovementType(kind)).toBe(true);
+    }
+    expect(MOVEMENT_LABELS.sale_return).toBe("Sale return");
+    expect(MOVEMENT_LABELS.purchase_return).toBe("Purchase return");
     expect(isMovementType("transfer")).toBe(false);
     expect(isMovementType(undefined)).toBe(false);
   });
@@ -155,6 +160,15 @@ describe("movements and where their voucher opens", () => {
     expect(movementHref("sales", false)).toBe("invoice");
     expect(movementHref("purchase", false)).toBe("invoice");
     expect(movementHref("stock_adjustment", false)).toBe("adjustment");
+    expect(movementHref("credit_note", false)).toBe("credit-note");
+    expect(movementHref("debit_note", false)).toBe("debit-note");
+    expect(movementHref("credit_note", true)).toBe("voucher");
+    expect(movementPath(COMPANY, { href: "credit-note", voucherId: ID_B })).toBe(
+      `/companies/${COMPANY}/credit-notes/${ID_B}`,
+    );
+    expect(movementPath(COMPANY, { href: "debit-note", voucherId: ID_B })).toBe(
+      `/companies/${COMPANY}/debit-notes/${ID_B}`,
+    );
     expect(movementHref("sales", true)).toBe("voucher");
     expect(movementHref("journal", false)).toBe("voucher");
     expect(movementPath(COMPANY, { href: "invoice", voucherId: ID_B })).toBe(`/companies/${COMPANY}/invoices/${ID_B}`);

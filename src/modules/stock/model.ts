@@ -27,8 +27,11 @@ export const VALUE_PATTERN = RATE_PATTERN;
 /** Units a person can pick with one click; any text of 1 to 10 characters is accepted. */
 export const UNIT_SUGGESTIONS = ["pcs", "kg", "g", "ltr", "ml", "m", "box", "dozen", "pack", "set"] as const;
 
-/** The kinds of stock movement the database records. */
-export const MOVEMENT_TYPES = ["purchase", "sale", "adjustment", "reversal"] as const;
+/**
+ * The kinds of stock movement the database records. A credit note brings goods back (`sale_return`); a debit note sends goods
+ * back to the supplier (`purchase_return`) (Phase 3d, D-068).
+ */
+export const MOVEMENT_TYPES = ["purchase", "sale", "adjustment", "reversal", "sale_return", "purchase_return"] as const;
 export type MovementType = (typeof MOVEMENT_TYPES)[number];
 
 export const MOVEMENT_LABELS: Readonly<Record<MovementType, string>> = {
@@ -36,6 +39,8 @@ export const MOVEMENT_LABELS: Readonly<Record<MovementType, string>> = {
   sale: "Sale",
   adjustment: "Adjustment",
   reversal: "Reversal",
+  sale_return: "Sale return",
+  purchase_return: "Purchase return",
 };
 
 export function isMovementType(value: unknown): value is MovementType {
@@ -128,8 +133,8 @@ export interface LedgerMovement {
   type: MovementType;
   voucherId: string;
   voucherNumber: string | null;
-  /** Where the voucher opens: an invoice or bill, a stock adjustment, or the plain voucher page (a reversal). */
-  href: "invoice" | "adjustment" | "voucher";
+  /** Where the voucher opens: an invoice or bill, a stock adjustment, a credit or debit note, or the plain voucher page (a reversal). */
+  href: "invoice" | "adjustment" | "credit-note" | "debit-note" | "voucher";
   qtyIn: string;
   qtyOut: string;
   valueIn: string;
@@ -144,6 +149,8 @@ export function movementHref(voucherType: string, isReversal: boolean): LedgerMo
   if (isReversal) return "voucher";
   if (voucherType === "sales" || voucherType === "purchase") return "invoice";
   if (voucherType === "stock_adjustment") return "adjustment";
+  if (voucherType === "credit_note") return "credit-note";
+  if (voucherType === "debit_note") return "debit-note";
   return "voucher";
 }
 
@@ -155,6 +162,10 @@ export function movementPath(companyId: string, m: Pick<LedgerMovement, "href" |
       return `${base}/invoices/${m.voucherId}`;
     case "adjustment":
       return `${base}/stock/adjustments/${m.voucherId}`;
+    case "credit-note":
+      return `${base}/credit-notes/${m.voucherId}`;
+    case "debit-note":
+      return `${base}/debit-notes/${m.voucherId}`;
     default:
       return `${base}/vouchers/${m.voucherId}`;
   }

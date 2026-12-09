@@ -86,6 +86,22 @@ const ENTRIES: readonly Entry[] = [
     keywords: ["sales invoice", "purchase bill", "bills", "billing", "customer", "supplier", "debtors", "creditors"],
   },
   {
+    slug: "credit-notes",
+    path: "/credit-notes",
+    label: "Credit notes",
+    group: "Company",
+    needs: "vouchers.view",
+    keywords: ["credit note", "sales return", "customer return", "reduce an invoice", "allowance", "customer"],
+  },
+  {
+    slug: "debit-notes",
+    path: "/debit-notes",
+    label: "Debit notes",
+    group: "Company",
+    needs: "vouchers.view",
+    keywords: ["debit note", "purchase return", "return to supplier", "reduce a bill", "supplier", "vendor"],
+  },
+  {
     slug: "quotations",
     path: "/quotations",
     label: "Quotations",

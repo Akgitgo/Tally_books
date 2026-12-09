@@ -175,34 +175,36 @@ model AccountGroup {
 
 /// A ledger sits in exactly one group. NO amount of any kind (opening balances are Q-017). Never deleted.
 model Ledger {
-  id                       String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  companyId                String             @map("company_id") @db.Uuid
-  groupId                  String             @map("group_id") @db.Uuid
+  id                       String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId                String                @map("company_id") @db.Uuid
+  groupId                  String                @map("group_id") @db.Uuid
   name                     String
   code                     String?
   description              String?
   /// customer | supplier | null: a friendly view over ledgers (D-054); changes no accounting
-  partyKind                String?            @map("party_kind")
-  isActive                 Boolean            @default(true) @map("is_active")
-  createdAt                DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
-  createdBy                String?            @map("created_by") @db.Uuid
-  company                  Company            @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  group                    AccountGroup       @relation(fields: [companyId, groupId], references: [companyId, id], onDelete: Restrict, map: "ledgers_group_fkey")
+  partyKind                String?               @map("party_kind")
+  isActive                 Boolean               @default(true) @map("is_active")
+  createdAt                DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdBy                String?               @map("created_by") @db.Uuid
+  company                  Company               @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  group                    AccountGroup          @relation(fields: [companyId, groupId], references: [companyId, id], onDelete: Restrict, map: "ledgers_group_fkey")
   voucherLines             VoucherLine[]
-  invoicesAsParty          Invoice[]          @relation("InvoiceParty")
+  invoicesAsParty          Invoice[]             @relation("InvoiceParty")
   invoiceLines             InvoiceLine[]
   roundOffSettings         InvoiceSetting[]
-  inventoryOf              StockSetting[]     @relation("StockInventoryLedger")
-  cogsOf                   StockSetting[]     @relation("StockCogsLedger")
-  adjustmentOf             StockSetting[]     @relation("StockAdjustmentLedger")
-  gstOutputCgstOf          GstSetting[]       @relation("GstOutputCgstLedger")
-  gstOutputSgstOf          GstSetting[]       @relation("GstOutputSgstLedger")
-  gstOutputIgstOf          GstSetting[]       @relation("GstOutputIgstLedger")
-  gstInputCgstOf           GstSetting[]       @relation("GstInputCgstLedger")
-  gstInputSgstOf           GstSetting[]       @relation("GstInputSgstLedger")
-  gstInputIgstOf           GstSetting[]       @relation("GstInputIgstLedger")
+  inventoryOf              StockSetting[]        @relation("StockInventoryLedger")
+  cogsOf                   StockSetting[]        @relation("StockCogsLedger")
+  adjustmentOf             StockSetting[]        @relation("StockAdjustmentLedger")
+  gstOutputCgstOf          GstSetting[]          @relation("GstOutputCgstLedger")
+  gstOutputSgstOf          GstSetting[]          @relation("GstOutputSgstLedger")
+  gstOutputIgstOf          GstSetting[]          @relation("GstOutputIgstLedger")
+  gstInputCgstOf           GstSetting[]          @relation("GstInputCgstLedger")
+  gstInputSgstOf           GstSetting[]          @relation("GstInputSgstLedger")
+  gstInputIgstOf           GstSetting[]          @relation("GstInputIgstLedger")
   partyTaxDetails          PartyTaxDetail[]
-  businessDocumentsAsParty BusinessDocument[] @relation("BusinessDocumentParty")
+  businessDocumentsAsParty BusinessDocument[]    @relation("BusinessDocumentParty")
+  creditDebitNotesAsParty  CreditDebitNote[]     @relation("NoteParty")
+  creditDebitNoteLines     CreditDebitNoteLine[]
 
   @@unique([companyId, id])
   @@index([companyId, groupId], map: "ledgers_company_group_idx")
@@ -216,8 +218,9 @@ model Ledger {
 model Voucher {
   id                   String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   companyId            String                @map("company_id") @db.Uuid
-  /// payment | receipt | contra | journal | sales | purchase | stock_adjustment (CHECK vouchers_type_valid); sales and purchase only
-  /// through save_invoice_draft, stock_adjustment only through save_stock_adjustment_draft
+  /// payment | receipt | contra | journal | sales | purchase | stock_adjustment | credit_note | debit_note (CHECK vouchers_type_valid);
+  /// sales and purchase only through save_invoice_draft, stock_adjustment only through save_stock_adjustment_draft, credit_note and
+  /// debit_note only through save_credit_debit_note_draft
   voucherType          String                @map("voucher_type")
   voucherDate          DateTime              @map("voucher_date") @db.Date
   fyId                 String?               @map("fy_id") @db.Uuid
@@ -244,6 +247,7 @@ model Voucher {
   reversalsAsOriginal  VoucherReversal[]     @relation("ReversalOriginal")
   reversalsAsReversal  VoucherReversal[]     @relation("ReversalVoucher")
   invoice              Invoice?
+  creditDebitNote      CreditDebitNote?
   stockMovements       StockMovement[]
   stockAdjustmentLines StockAdjustmentLine[]
   convertedFrom        BusinessDocument[]    @relation("BusinessDocumentConverted")
@@ -323,33 +327,34 @@ model VoucherNumberFormat {
 /// app.save_invoice_draft; immutable once the voucher is posted or discarded (trigger invoices_guard). subtotal, round_off
 /// and total use the app.money_amount domain and satisfy total = floor(subtotal + 0.5) (CHECK invoices_amounts_valid, CA-12).
 model Invoice {
-  voucherId      String           @id @map("voucher_id") @db.Uuid
-  companyId      String           @map("company_id") @db.Uuid
+  voucherId        String            @id @map("voucher_id") @db.Uuid
+  companyId        String            @map("company_id") @db.Uuid
   /// sales | purchase (CHECK invoices_kind_valid); always equals the voucher's type
-  kind           String
-  partyLedgerId  String           @map("party_ledger_id") @db.Uuid
-  dueDate        DateTime?        @map("due_date") @db.Date
-  partyReference String?          @map("party_reference")
-  notes          String?
-  subtotal       Decimal          @db.Decimal
-  roundOff       Decimal          @map("round_off") @db.Decimal
-  total          Decimal          @db.Decimal
+  kind             String
+  partyLedgerId    String            @map("party_ledger_id") @db.Uuid
+  dueDate          DateTime?         @map("due_date") @db.Date
+  partyReference   String?           @map("party_reference")
+  notes            String?
+  subtotal         Decimal           @db.Decimal
+  roundOff         Decimal           @map("round_off") @db.Decimal
+  total            Decimal           @db.Decimal
   /// GST (Phase 4, D-065). `taxTotal` is the exact tax of the whole invoice (0 for an untaxed invoice); `total = floor(subtotal + taxTotal + 0.5)`.
-  taxTotal       Decimal          @default(0) @map("tax_total") @db.Decimal
+  taxTotal         Decimal           @default(0) @map("tax_total") @db.Decimal
   /// true only for an invoice saved while the company was regular + GSTIN and at least one line had a tax rate
-  gstTaxed       Boolean          @default(false) @map("gst_taxed")
+  gstTaxed         Boolean           @default(false) @map("gst_taxed")
   /// Snapshots taken when the invoice is saved, so later changes to the masters never alter it (all NULL when not taxed).
-  placeOfSupply  String?          @map("place_of_supply")
-  companyGstin   String?          @map("company_gstin")
-  companyState   String?          @map("company_state")
-  partyGstin     String?          @map("party_gstin")
-  partyState     String?          @map("party_state")
+  placeOfSupply    String?           @map("place_of_supply")
+  companyGstin     String?           @map("company_gstin")
+  companyState     String?           @map("company_state")
+  partyGstin       String?           @map("party_gstin")
+  partyState       String?           @map("party_state")
   /// invoice_total_only | per_tax_line: the company's tax_rounding policy when the invoice was saved
-  taxRounding    String?          @map("tax_rounding")
-  voucher        Voucher          @relation(fields: [companyId, voucherId], references: [companyId, id], onDelete: Restrict, map: "invoices_voucher_fkey")
-  party          Ledger           @relation("InvoiceParty", fields: [companyId, partyLedgerId], references: [companyId, id], onDelete: Restrict, map: "invoices_party_fkey")
-  lines          InvoiceLine[]
-  taxLines       InvoiceTaxLine[]
+  taxRounding      String?           @map("tax_rounding")
+  voucher          Voucher           @relation(fields: [companyId, voucherId], references: [companyId, id], onDelete: Restrict, map: "invoices_voucher_fkey")
+  party            Ledger            @relation("InvoiceParty", fields: [companyId, partyLedgerId], references: [companyId, id], onDelete: Restrict, map: "invoices_party_fkey")
+  lines            InvoiceLine[]
+  taxLines         InvoiceTaxLine[]
+  creditDebitNotes CreditDebitNote[] @relation("NoteOriginal")
 
   @@unique([companyId, voucherId], map: "invoices_company_voucher_key")
   @@index([companyId, kind, voucherId], map: "invoices_company_kind_idx")
@@ -361,28 +366,29 @@ model Invoice {
 /// One line of an invoice: amount = quantity x rate EXACTLY (CHECK invoice_lines_amount_exact); a product with more than two
 /// decimals is refused, never rounded (D-027). Written only by app.save_invoice_draft.
 model InvoiceLine {
-  voucherId      String   @map("voucher_id") @db.Uuid
-  lineNo         Int      @map("line_no")
-  companyId      String   @map("company_id") @db.Uuid
+  voucherId      String                @map("voucher_id") @db.Uuid
+  lineNo         Int                   @map("line_no")
+  companyId      String                @map("company_id") @db.Uuid
   description    String
-  quantity       Decimal  @db.Decimal(15, 3)
-  rate           Decimal  @db.Decimal
-  amount         Decimal  @db.Decimal
-  ledgerId       String   @map("ledger_id") @db.Uuid
+  quantity       Decimal               @db.Decimal(15, 3)
+  rate           Decimal               @db.Decimal
+  amount         Decimal               @db.Decimal
+  ledgerId       String                @map("ledger_id") @db.Uuid
   /// The item sold or bought on this line (Phase 3b, D-064); NULL = a plain line that behaves exactly as before.
-  itemId         String?  @map("item_id") @db.Uuid
+  itemId         String?               @map("item_id") @db.Uuid
   /// GST (Phase 4, D-065): the tax rate of the line (NULL = untaxed), its percentage copied at save time, the HSN/SAC code and,
   /// only under the per_tax_line option, the line's own rounded tax (all three NULL otherwise).
-  taxRateId      String?  @map("tax_rate_id") @db.Uuid
-  taxRatePercent Decimal? @map("tax_rate_percent") @db.Decimal(6, 3)
-  hsnSac         String?  @map("hsn_sac")
-  cgst           Decimal? @db.Decimal
-  sgst           Decimal? @db.Decimal
-  igst           Decimal? @db.Decimal
-  invoice        Invoice  @relation(fields: [companyId, voucherId], references: [companyId, voucherId], onDelete: Restrict, map: "invoice_lines_invoice_fkey")
-  ledger         Ledger   @relation(fields: [companyId, ledgerId], references: [companyId, id], onDelete: Restrict, map: "invoice_lines_ledger_fkey")
-  item           Item?    @relation(fields: [companyId, itemId], references: [companyId, id], onDelete: Restrict, map: "invoice_lines_item_fkey")
-  taxRate        TaxRate? @relation(fields: [companyId, taxRateId], references: [companyId, id], onDelete: Restrict, map: "invoice_lines_tax_rate_fkey")
+  taxRateId      String?               @map("tax_rate_id") @db.Uuid
+  taxRatePercent Decimal?              @map("tax_rate_percent") @db.Decimal(6, 3)
+  hsnSac         String?               @map("hsn_sac")
+  cgst           Decimal?              @db.Decimal
+  sgst           Decimal?              @db.Decimal
+  igst           Decimal?              @db.Decimal
+  invoice        Invoice               @relation(fields: [companyId, voucherId], references: [companyId, voucherId], onDelete: Restrict, map: "invoice_lines_invoice_fkey")
+  ledger         Ledger                @relation(fields: [companyId, ledgerId], references: [companyId, id], onDelete: Restrict, map: "invoice_lines_ledger_fkey")
+  item           Item?                 @relation(fields: [companyId, itemId], references: [companyId, id], onDelete: Restrict, map: "invoice_lines_item_fkey")
+  taxRate        TaxRate?              @relation(fields: [companyId, taxRateId], references: [companyId, id], onDelete: Restrict, map: "invoice_lines_tax_rate_fkey")
+  noteLines      CreditDebitNoteLine[]
 
   @@id([voucherId, lineNo])
   @@index([companyId, ledgerId], map: "invoice_lines_company_ledger_idx")
@@ -448,6 +454,7 @@ model Item {
   company               Company                @relation(fields: [companyId], references: [id], onDelete: Restrict)
   invoiceLines          InvoiceLine[]
   businessDocumentLines BusinessDocumentLine[]
+  creditDebitNoteLines  CreditDebitNoteLine[]
   positions             StockPosition[]
   movements             StockMovement[]
   layers                StockLayer[]
@@ -629,6 +636,7 @@ model TaxRate {
   company               Company                @relation(fields: [companyId], references: [id], onDelete: Restrict, map: "tax_rates_company_fkey")
   invoiceLines          InvoiceLine[]
   businessDocumentLines BusinessDocumentLine[]
+  creditDebitNoteLines  CreditDebitNoteLine[]
   items                 Item[]                 @relation("ItemDefaultTaxRate")
 
   @@unique([companyId, id])
@@ -770,6 +778,97 @@ model BusinessDocumentTaxLine {
 
   @@id([documentId, ratePercent])
   @@map("business_document_tax_lines")
+  @@schema("app")
+}
+
+/// A credit note (against a sales invoice) or a debit note (against a purchase bill) (Phase 3d, D-068): the header of a voucher of type
+/// credit_note or debit_note. Written only by app.save_credit_debit_note_draft; immutable once the voucher is posted or discarded (trigger
+/// credit_debit_notes_guard). The party, GST snapshot and rounding option are the ORIGINAL's. Structure only: NOT verified by a Chartered
+/// Accountant. subtotal, tax_total, round_off and total use the app.money_amount domain; CA-12 (CHECK credit_debit_notes_amounts_valid).
+model CreditDebitNote {
+  voucherId         String                   @id @map("voucher_id") @db.Uuid
+  companyId         String                   @map("company_id") @db.Uuid
+  /// credit_note | debit_note (CHECK credit_debit_notes_kind_valid); always equals the voucher's type
+  kind              String
+  originalVoucherId String                   @map("original_voucher_id") @db.Uuid
+  partyLedgerId     String                   @map("party_ledger_id") @db.Uuid
+  /// 5 to 200 characters, trimmed, no control characters (CHECK credit_debit_notes_reason_valid)
+  reason            String
+  subtotal          Decimal                  @db.Decimal
+  taxTotal          Decimal                  @default(0) @map("tax_total") @db.Decimal
+  roundOff          Decimal                  @map("round_off") @db.Decimal
+  total             Decimal                  @db.Decimal
+  /// The GST snapshot of the ORIGINAL (all NULL for an untaxed note)
+  gstTaxed          Boolean                  @default(false) @map("gst_taxed")
+  placeOfSupply     String?                  @map("place_of_supply")
+  companyGstin      String?                  @map("company_gstin")
+  companyState      String?                  @map("company_state")
+  partyGstin        String?                  @map("party_gstin")
+  partyState        String?                  @map("party_state")
+  taxRounding       String?                  @map("tax_rounding")
+  voucher           Voucher                  @relation(fields: [companyId, voucherId], references: [companyId, id], onDelete: Restrict, map: "credit_debit_notes_voucher_fkey")
+  original          Invoice                  @relation("NoteOriginal", fields: [companyId, originalVoucherId], references: [companyId, voucherId], onDelete: Restrict, map: "credit_debit_notes_original_fkey")
+  party             Ledger                   @relation("NoteParty", fields: [companyId, partyLedgerId], references: [companyId, id], onDelete: Restrict, map: "credit_debit_notes_party_fkey")
+  lines             CreditDebitNoteLine[]
+  taxLines          CreditDebitNoteTaxLine[]
+
+  @@unique([companyId, voucherId], map: "credit_debit_notes_company_voucher_key")
+  @@unique([companyId, voucherId, originalVoucherId], map: "credit_debit_notes_voucher_original_key")
+  @@index([companyId, originalVoucherId], map: "credit_debit_notes_original_idx")
+  @@index([companyId, kind, voucherId], map: "credit_debit_notes_company_kind_idx")
+  @@index([companyId, partyLedgerId], map: "credit_debit_notes_company_party_idx")
+  @@map("credit_debit_notes")
+  @@schema("app")
+}
+
+/// One line of a note against ONE line of its original. mode `quantity`: goods, amount = quantity x the ORIGINAL rate exactly; mode
+/// `amount`: an allowance, a taxable amount with no quantity and no stock effect. Everything else is copied from the original line.
+model CreditDebitNoteLine {
+  voucherId         String          @map("voucher_id") @db.Uuid
+  lineNo            Int             @map("line_no")
+  companyId         String          @map("company_id") @db.Uuid
+  originalVoucherId String          @map("original_voucher_id") @db.Uuid
+  originalLineNo    Int             @map("original_line_no")
+  /// quantity | amount (CHECK credit_debit_note_lines_mode_valid)
+  mode              String
+  description       String
+  quantity          Decimal?        @db.Decimal(15, 3)
+  rate              Decimal?        @db.Decimal
+  amount            Decimal         @db.Decimal
+  ledgerId          String          @map("ledger_id") @db.Uuid
+  itemId            String?         @map("item_id") @db.Uuid
+  taxRateId         String?         @map("tax_rate_id") @db.Uuid
+  taxRatePercent    Decimal?        @map("tax_rate_percent") @db.Decimal(6, 3)
+  hsnSac            String?         @map("hsn_sac")
+  cgst              Decimal?        @db.Decimal
+  sgst              Decimal?        @db.Decimal
+  igst              Decimal?        @db.Decimal
+  note              CreditDebitNote @relation(fields: [companyId, voucherId, originalVoucherId], references: [companyId, voucherId, originalVoucherId], onDelete: Restrict, map: "credit_debit_note_lines_note_fkey")
+  originalLine      InvoiceLine     @relation(fields: [originalVoucherId, originalLineNo], references: [voucherId, lineNo], onDelete: Restrict, map: "credit_debit_note_lines_original_line_fkey")
+  ledger            Ledger          @relation(fields: [companyId, ledgerId], references: [companyId, id], onDelete: Restrict, map: "credit_debit_note_lines_ledger_fkey")
+  item              Item?           @relation(fields: [companyId, itemId], references: [companyId, id], onDelete: Restrict, map: "credit_debit_note_lines_item_fkey")
+  taxRate           TaxRate?        @relation(fields: [companyId, taxRateId], references: [companyId, id], onDelete: Restrict, map: "credit_debit_note_lines_tax_rate_fkey")
+
+  @@id([voucherId, lineNo])
+  @@unique([voucherId, originalLineNo, mode], map: "credit_debit_note_lines_original_mode_key")
+  @@index([companyId, originalVoucherId, originalLineNo], map: "credit_debit_note_lines_original_idx")
+  @@map("credit_debit_note_lines")
+  @@schema("app")
+}
+
+/// The tax of one note per rate (the same shape as InvoiceTaxLine). Written only by app.save_credit_debit_note_draft; immutable once posted.
+model CreditDebitNoteTaxLine {
+  voucherId   String          @map("voucher_id") @db.Uuid
+  ratePercent Decimal         @map("rate_percent") @db.Decimal(6, 3)
+  companyId   String          @map("company_id") @db.Uuid
+  taxable     Decimal         @db.Decimal
+  cgst        Decimal         @db.Decimal
+  sgst        Decimal         @db.Decimal
+  igst        Decimal         @db.Decimal
+  note        CreditDebitNote @relation(fields: [companyId, voucherId], references: [companyId, voucherId], onDelete: Restrict, map: "credit_debit_note_tax_lines_note_fkey")
+
+  @@id([voucherId, ratePercent])
+  @@map("credit_debit_note_tax_lines")
   @@schema("app")
 }
 

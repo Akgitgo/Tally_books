@@ -134,6 +134,8 @@ const KIND_WORD: Readonly<Record<string, string>> = {
   sales: "sales invoice",
   purchase: "purchase bill",
   stock_adjustment: "stock adjustment",
+  credit_note: "credit note",
+  debit_note: "debit note",
 };
 
 const TYPE_WORD: Readonly<Record<string, string>> = {
@@ -144,9 +146,14 @@ const TYPE_WORD: Readonly<Record<string, string>> = {
   sales: "sales invoice",
   purchase: "purchase bill",
   stock_adjustment: "stock adjustment",
+  credit_note: "credit note",
+  debit_note: "debit note",
 };
 
-/** `voucher` for the four voucher types, `sales invoice` / `purchase bill` for the invoice types, `stock adjustment` for that type. */
+/**
+ * `voucher` for the four voucher types, `sales invoice` / `purchase bill` for the invoice types, `stock adjustment` for that
+ * type, `credit note` / `debit note` for the two note types.
+ */
 function titleKind(type: string | null): string {
   return type === "sales"
     ? "sales invoice"
@@ -154,7 +161,11 @@ function titleKind(type: string | null): string {
       ? "purchase bill"
       : type === "stock_adjustment"
         ? "stock adjustment"
-        : "voucher";
+        : type === "credit_note"
+          ? "credit note"
+          : type === "debit_note"
+            ? "debit note"
+            : "voucher";
 }
 
 function has(map: Readonly<Record<string, string>>, key: string | null): key is string {
@@ -197,6 +208,9 @@ export const ENTITY_LABELS: Readonly<Record<string, string>> = {
   tax_rates: "Tax rates",
   party_tax_details: "Party GSTIN and state",
   invoice_tax_lines: "Invoice tax lines",
+  credit_debit_notes: "Credit and debit notes",
+  credit_debit_note_lines: "Credit and debit note lines",
+  credit_debit_note_tax_lines: "Credit and debit note tax lines",
 };
 
 export function entityLabel(entityType: string): string {
@@ -335,6 +349,8 @@ const FIELD_LABELS: Readonly<Record<string, string>> = {
   negative_stock: "Negative stock",
   gst_scope: "GST scope",
   retention_years: "Keep records for (years)",
+  original_line_no: "Line of the original",
+  mode: "Raised by",
 };
 
 /** A label that differs by record kind. */
@@ -536,6 +552,12 @@ export function extractAmount(
     case "invoice_lines":
       found = decimalOf(img.amount);
       break;
+    case "credit_debit_notes":
+      found = decimalOf(img.total);
+      break;
+    case "credit_debit_note_lines":
+      found = decimalOf(img.amount);
+      break;
     case "stock_adjustment_lines":
       found = decimalOf(img.value);
       break;
@@ -697,6 +719,29 @@ function triggerSentence(rec: AuditRecord): string {
         : removed
           ? `Removed a line from ${where}`
           : `Changed a line of ${where}`;
+    }
+    case "credit_debit_notes": {
+      const number = voucherNumberOf(rec);
+      const kind = titleKind(field(rec, "kind"));
+      if (created) return named(`Saved draft ${kind}`, number);
+      if (removed) return named(`Deleted ${kind}`, number);
+      return named(`Changed ${kind}`, number);
+    }
+    case "credit_debit_note_lines": {
+      const where = targetOf(rec);
+      return created
+        ? `Added a line to ${where}`
+        : removed
+          ? `Removed a line from ${where}`
+          : `Changed a line of ${where}`;
+    }
+    case "credit_debit_note_tax_lines": {
+      const where = targetOf(rec);
+      return created
+        ? `Added a tax line to ${where}`
+        : removed
+          ? `Removed a tax line from ${where}`
+          : `Changed a tax line of ${where}`;
     }
     case "invoice_settings":
       return removed ? "Removed the Round Off ledger setting" : "Chose the Round Off ledger for invoices";

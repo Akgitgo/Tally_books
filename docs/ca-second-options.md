@@ -57,6 +57,21 @@
 | **What to verify** | (a) Which of these documents the entities we serve must produce, and from what turnover each becomes mandatory. (b) Whether "buyers without a GSTIN on the invoice" is the right test for the unregistered-buyer summary. (c) The HSN summary: the tax of a line is stored only when the invoice was saved under "Each tax line" (under the default the tax is worked out once per rate and cannot be split exactly by HSN), so its tax columns are empty for such invoices; is that acceptable? (d) That an invoice counts in the period of its own date and a reversal counts negatively in the period of the **reversal voucher's** date (the days the GST ledgers move). (e) The wording of the "Tax Invoice" and of the registers. |
 | **The one question** | Which GST returns and documents (GSTR-1, GSTR-3B, e-invoice, reverse charge) must the product produce, and from what turnover, and in what format? |
 
+## Listed, not built as settings: credit and debit notes (D-068)
+
+Two choices in the credit-note and debit-note feature (`docs/features/3d-credit-and-debit-notes.md`) have a second workable answer. The first answer of each pair is **built and is the only behaviour today**; the second is **listed here for the CA and is NOT built as a setting** (no Settings screen offers it). Neither has been checked by a Chartered Accountant.
+
+| # | Choice | Built today (first option) | Second option (not built) | Status today |
+|---|---|---|---|---|
+| 6 | Rounding basis of a note | The **original's** saved tax-rounding option (invoice total only, or each tax line) and place of supply | The company's **current** tax-rounding option | **Not built as a setting** |
+| 7 | Valuation of goods returned on a credit note | The **original cost** of the linked sale line (cumulative half-up share; the last return takes the remainder; under FIFO a new layer) | The **current** cost of the item, with the difference to the original cost posted to a variance ledger | **Not built as a setting** |
+
+**Worked example for row 6.** Invoice: three lines of 10.10 at 5%, same state, saved under "invoice total only": tax 1.52 (CGST 0.76 + SGST 0.76), total 32.00. A credit note of one line (10.10): under the original's option the tax is CGST 0.25 + SGST 0.25 (0.2525 rounds to 0.25 per head), total 10.60 rounds to 11.00. If the company has since switched to "each tax line" the figures for this one line are the same, but a note of all three lines would give a tax of 1.50 under the second basis, against the invoice's 1.52 (the original's own option would give 1.52 again for the three lines together). The one-paisa consequences of splitting a return over several notes are visible and tested in both options of the invoice (feature spec section 8, cases A to C).
+
+**Worked example for row 7.** Three units were sold for a cost of 100.00 (average 33.33). They come back one at a time: 33.33, 33.34 and 33.33, which add up to exactly 100.00 (built). Under the second option, if the item's current average cost is 40.00 when the first unit comes back, Inventory is debited 40.00 and the 6.67 difference goes to a variance ledger the company chooses.
+
+**What to verify.** (a) Whether a note must reverse the tax **as the original charged it** or as the law now computes it. (b) Whether returned goods return to stock at the cost they left at. (c) Under FIFO, whether returned goods become the newest layer (built) or go back into the layer they left. **The one question:** when part of a sale is returned, should the books undo the original's tax and the original's cost of the goods, or work both out afresh at the date of the note?
+
 ## Not a pair: the retention period
 
 The CA has already answered this one: records, invoices, the audit trail and backups are kept **at least 7 years from the date the audit report is issued**; a company may choose a longer period (the setting accepts 7 to 100 whole years). The number is a recorded policy. **Nothing is ever deleted automatically.** No CA input is needed unless the owner wants a different minimum.

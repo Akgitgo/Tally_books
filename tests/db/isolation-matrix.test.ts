@@ -96,6 +96,70 @@ async function seedDocument(s: Scenario, co: string, label: string, withChildren
   return d;
 }
 
+/**
+ * One credit note (its draft voucher and header, and optionally a note line or a tax line) against one sales invoice with one line,
+ * of a company, written as the superuser with triggers off (Phase 3d, D-068).
+ */
+async function seedNote(s: Scenario, co: string, label: string, children: "none" | "line" | "tax"): Promise<void> {
+  const g = (
+    await s.c.query("INSERT INTO app.account_groups (company_id, name, nature) VALUES ($1,$2,'asset') RETURNING id", [
+      co,
+      `${label} group`,
+    ])
+  ).rows[0].id as string;
+  const l = (
+    await s.c.query(
+      "INSERT INTO app.ledgers (company_id, group_id, name, party_kind) VALUES ($1,$2,$3,'customer') RETURNING id",
+      [co, g, `${label} customer`],
+    )
+  ).rows[0].id as string;
+  const inv = (
+    await s.c.query(
+      "INSERT INTO app.vouchers (company_id, voucher_type, voucher_date) VALUES ($1,'sales','2026-06-05') RETURNING id",
+      [co],
+    )
+  ).rows[0].id as string;
+  await s.c.query(
+    "INSERT INTO app.invoices (voucher_id, company_id, kind, party_ledger_id, subtotal, round_off, total) VALUES ($1,$2,'sales',$3,100.00,0.00,100.00)",
+    [inv, co, l],
+  );
+  await s.c.query(
+    "INSERT INTO app.invoice_lines (voucher_id, line_no, company_id, description, quantity, rate, amount, ledger_id) VALUES ($1,1,$2,'Matrix goods',2,50.00,100.00,$3)",
+    [inv, co, l],
+  );
+  const note = (
+    await s.c.query(
+      "INSERT INTO app.vouchers (company_id, voucher_type, voucher_date) VALUES ($1,'credit_note','2026-06-09') RETURNING id",
+      [co],
+    )
+  ).rows[0].id as string;
+  if (children === "tax") {
+    await s.c.query(
+      `INSERT INTO app.credit_debit_notes (voucher_id, company_id, kind, original_voucher_id, party_ledger_id, reason, subtotal, tax_total, round_off, total,
+                                           gst_taxed, place_of_supply, company_gstin, company_state, tax_rounding)
+       VALUES ($1,$2,'credit_note',$3,$4,'Matrix reason',100.00,18.00,0.00,118.00,true,'27','27AAAAA0000A1Z5','27','invoice_total_only')`,
+      [note, co, inv, l],
+    );
+    await s.c.query(
+      "INSERT INTO app.credit_debit_note_tax_lines (voucher_id, rate_percent, company_id, taxable, cgst, sgst, igst) VALUES ($1,18,$2,100.00,9.00,9.00,0.00)",
+      [note, co],
+    );
+    return;
+  }
+  await s.c.query(
+    `INSERT INTO app.credit_debit_notes (voucher_id, company_id, kind, original_voucher_id, party_ledger_id, reason, subtotal, round_off, total)
+     VALUES ($1,$2,'credit_note',$3,$4,'Matrix reason',10.00,0.00,10.00)`,
+    [note, co, inv, l],
+  );
+  if (children === "line") {
+    await s.c.query(
+      `INSERT INTO app.credit_debit_note_lines (voucher_id, line_no, company_id, original_voucher_id, original_line_no, mode, description, amount, ledger_id)
+       VALUES ($1,1,$2,$3,1,'amount','Matrix goods',10.00,$4)`,
+      [note, co, inv, l],
+    );
+  }
+}
+
 /** A purchase-type voucher with one stock movement of one item, for the stock tables. */
 async function seedMovement(
   s: Scenario,
@@ -439,6 +503,30 @@ const TENANT_TABLES: Record<string, Entry> = {
         "INSERT INTO app.invoice_tax_lines (voucher_id, rate_percent, company_id, taxable, cgst, sgst, igst) VALUES ($1,18,$2,100.00,9.00,9.00,0.00)",
         [v, co],
       );
+    },
+  },
+  credit_debit_notes: {
+    col: "company_id",
+    userScopedRows: 0,
+    seed: async (s, co) => {
+      await s.admin();
+      await seedNote(s, co, "Matrix note", "none");
+    },
+  },
+  credit_debit_note_lines: {
+    col: "company_id",
+    userScopedRows: 0,
+    seed: async (s, co) => {
+      await s.admin();
+      await seedNote(s, co, "Matrix note line", "line");
+    },
+  },
+  credit_debit_note_tax_lines: {
+    col: "company_id",
+    userScopedRows: 0,
+    seed: async (s, co) => {
+      await s.admin();
+      await seedNote(s, co, "Matrix note tax", "tax");
     },
   },
   business_documents: {

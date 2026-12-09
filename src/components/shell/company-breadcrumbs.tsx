@@ -8,6 +8,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** Names of the route segments below a company. Anything that is an id reads "Details"; the id itself is never shown. Some labels depend on the segment before them (see `labelFor`). */
 const SEGMENT_LABELS: Readonly<Record<string, string>> = {
   accounts: "Accounts",
+  "credit-notes": "Credit notes",
+  "debit-notes": "Debit notes",
   adjustments: "Stock adjustments",
   audit: "Audit log",
   "balance-sheet": "Balance Sheet",
@@ -40,6 +42,8 @@ function labelFor(segment: string, previous: string | undefined): string {
   if (segment === "new" && previous === "vouchers") return "New voucher";
   if (segment === "new" && previous === "invoices") return "New invoice or bill";
   if (segment === "new" && previous === "adjustments") return "New stock adjustment";
+  if (segment === "new" && previous === "credit-notes") return "New credit note";
+  if (segment === "new" && previous === "debit-notes") return "New debit note";
   if (segment === "new" && previous === "quotations") return "New quotation";
   if (segment === "new" && previous === "sales-orders") return "New sales order";
   if (segment === "new" && previous === "purchase-orders") return "New purchase order";

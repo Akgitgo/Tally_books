@@ -9,7 +9,7 @@ describe("visibleNav", () => {
   it("offers everything to a holder of every permission, grouped in display order", () => {
     expect(visibleNav(PERMISSIONS).map((g) => [g.label, g.items.map((i) => i.label)])).toEqual([
       [null, ["Dashboard"]],
-      ["Daily work", ["Vouchers", "Invoices", "Parties", "Items", "Stock"]],
+      ["Daily work", ["Vouchers", "Invoices", "Credit notes", "Debit notes", "Parties", "Items", "Stock"]],
       ["Quotes and orders", ["Quotations", "Sales orders", "Purchase orders"]],
       ["Books", ["Accounts", "Reports"]],
       ["Company", ["Financial years", "Members", "Roles", "Audit log", "Export books", "Settings"]],
@@ -27,6 +27,8 @@ describe("visibleNav", () => {
       "Dashboard",
       "Vouchers",
       "Invoices",
+      "Credit notes",
+      "Debit notes",
       "Parties",
       "Items",
       "Stock",
@@ -61,12 +63,21 @@ describe("visibleNav", () => {
     expect(labels(new Set(["vouchers.view"]))).toEqual([
       "Vouchers",
       "Invoices",
+      "Credit notes",
+      "Debit notes",
       "Stock",
       "Quotations",
       "Sales orders",
       "Purchase orders",
       "Reports",
     ]);
+  });
+
+  it("offers the credit and debit note lists to vouchers.view holders: no new permission exists for them (D-068)", () => {
+    for (const label of ["Credit notes", "Debit notes"]) {
+      expect(labels(["vouchers.view"])).toContain(label);
+      expect(labels(["accounts.view"])).not.toContain(label);
+    }
   });
 
   it("offers the quotation and order screens to vouchers.view holders: no new permission exists for them", () => {
@@ -90,6 +101,9 @@ describe("isNavItemActive", () => {
     expect(isNavItemActive(`${base}/vouchers/new`, base, "/vouchers")).toBe(true);
     expect(isNavItemActive(`${base}/invoices/new`, base, "/invoices")).toBe(true);
     expect(isNavItemActive(`${base}/invoices/settings`, base, "/invoices")).toBe(true);
+    expect(isNavItemActive(`${base}/credit-notes/xyz/print`, base, "/credit-notes")).toBe(true);
+    expect(isNavItemActive(`${base}/debit-notes/xyz`, base, "/debit-notes")).toBe(true);
+    expect(isNavItemActive(`${base}/debit-notes`, base, "/credit-notes")).toBe(false);
     expect(isNavItemActive(`${base}/quotations/new`, base, "/quotations")).toBe(true);
     expect(isNavItemActive(`${base}/sales-orders/xyz/print`, base, "/sales-orders")).toBe(true);
     expect(isNavItemActive(`${base}/purchase-orders/xyz`, base, "/purchase-orders")).toBe(true);

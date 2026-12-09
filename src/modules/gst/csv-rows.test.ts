@@ -130,6 +130,57 @@ describe("the sales and purchase registers", () => {
     expect(toCsv(salesRegisterCsv(events, COMPANY, PERIOD))).not.toContain("'-1000.00");
   });
 
+  it("shows a credit note as a negative, labelled row of the sales register, with the invoice it is against", () => {
+    const events = [
+      row(),
+      row({
+        document: "note",
+        number: "CN-3",
+        date: "2026-12-05",
+        taxable: "-400.00",
+        cgst: "-36.00",
+        sgst: "-36.00",
+        invoiceTotal: "-472.00",
+      }),
+      row({
+        document: "note_reversal",
+        number: "JV-4",
+        date: "2026-12-09",
+        taxable: "400.00",
+        cgst: "36.00",
+        sgst: "36.00",
+        invoiceTotal: "472.00",
+      }),
+    ];
+    const sales = lines(salesRegisterCsv(events, COMPANY, PERIOD));
+    expect(sales.some((l) => l.startsWith("Credit note,CN-3,2026-12-05,INV-1,2026-12-01,Mehta Stores,"))).toBe(true);
+    expect(
+      sales.some((l) => l.startsWith("Credit note,CN-3,") && l.includes(",-400.00,0.00,-36.00,-36.00,-472.00")),
+    ).toBe(true);
+    expect(
+      sales.some((l) => l.startsWith("Note reversal,JV-4,") && l.includes(",400.00,0.00,36.00,36.00,472.00")),
+    ).toBe(true);
+    expect(sales.some((l) => l.startsWith("Total,") && l.includes(",1000.00,0.00,90.00,90.00,"))).toBe(true);
+    expect(sales.some((l) => l.includes("A credit note row is negative"))).toBe(true);
+  });
+
+  it("labels a debit note in the purchase register, and adds the note line only when a note is there", () => {
+    const withNote = lines(
+      purchaseRegisterCsv(
+        [
+          row({ kind: "purchase", partyName: "Supplier Co" }),
+          row({ kind: "purchase", document: "note", number: "DN-1", taxable: "-10.00", cgst: "-0.90", sgst: "-0.90" }),
+        ],
+        COMPANY,
+        PERIOD,
+      ),
+    );
+    expect(withNote.some((l) => l.startsWith("Debit note,DN-1,"))).toBe(true);
+    expect(withNote.some((l) => l.includes("A debit note row is negative"))).toBe(true);
+    const without = lines(purchaseRegisterCsv([row({ kind: "purchase", partyName: "Supplier Co" })], COMPANY, PERIOD));
+    expect(without.join("|")).not.toContain("note");
+  });
+
   it("marks inter-state supplies, and guards a party name that a spreadsheet would run as a formula", () => {
     const sales = lines(
       salesRegisterCsv(

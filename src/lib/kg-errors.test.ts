@@ -52,6 +52,26 @@ describe("kgTokenOf", () => {
     expect(KG_MESSAGES.kg_invalid_date).toMatch(/2000 and 2100/);
   });
 
+  it("knows the credit/debit note tokens (D-068), each with a real message, and finds them wrapped in a database error", () => {
+    const tokens = [
+      "kg_note_original_unavailable",
+      "kg_note_date_before_original",
+      "kg_note_lines_invalid",
+      "kg_note_exceeds_original",
+      "kg_note_amount_on_stock_line",
+      "kg_note_reason_required",
+      "kg_original_has_notes",
+    ] as const;
+    for (const token of tokens) {
+      expect(KG_MESSAGES[token].length, token).toBeGreaterThan(20);
+      expect(kgTokenOf(new Error(`Raw query failed. Code: \`23514\`. Message: \`ERROR: ${token}\``)), token).toBe(
+        token,
+      );
+    }
+    // the screen says plainly that a supplier price reduction on stocked goods is not supported yet
+    expect(KG_MESSAGES.kg_note_amount_on_stock_line).toMatch(/not supported yet/);
+  });
+
   it("survives cyclic errors", () => {
     const a: { message: string; cause?: unknown } = { message: "a" };
     a.cause = a;
