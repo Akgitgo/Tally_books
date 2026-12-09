@@ -4,6 +4,13 @@
 
 **Release decision (details in F): MVP functional — YES. MVP verified — NOT YET (two gates open). Production ready — NO.**
 
+## Update of 2026-12-09: the planned build is complete locally; production is still NO
+
+- **Built and committed locally since the last push (not pushed; the owner pushes):** accounts, mail, policies and the audit trail (D-061 to D-063); items and perpetual stock (D-064); GST on invoices and bills (D-065); a whole-company data export (D-066); quotations and orders (D-067); credit and debit notes (D-068); performance fixes (D-069). Each step passed the full local `pnpm verify` and a Linux-container secret scan of the full history; the latest full run is recorded in `prompts.md` (2026-12-09 entries).
+- **Not verified:** CI on GitHub for any of these commits; hosted anything; screen readers, Firefox/Safari and phones for the new pages; large volumes beyond the scratch-database baseline (`docs/performance-baseline.md`); the migration chain rebuilt from an empty database (`db:drift` replays it in a shadow database).
+- **Still blocks production:** everything in the 2026-12-08 list (SD-13, SD-02, hosted Auth settings, hosted backups with the 7-year India copy and a tested restore, monitoring, DPDP, the CA's written sign-off) plus: **every GST, stock, rounding and credit-note rule is built from the builder's understanding and is NOT CA-verified** (questions in the feature specs and `docs/ca-second-options.md`); the **whole-company export is too slow above about 50,000 lines** (14.6 s against a 15 s limit) and needs owner decisions on its row cap and the audit volume; an SMTP provider chosen by the owner.
+- **Owner steps now:** review and push the local commits when ready; send the Phase 6 prompt (any Vercel or Supabase action needs explicit approval); give the CA the question lists; decide the export limits; point-in-time backup stays the very last decision.
+
 ## Update of 2026-12-08 (later): verified in CI, then the owner's directions D-061 to D-063
 
 - **MVP verified: YES.** The owner pushed `c241d84` and read a green GitHub run (#12: quality gate, secret scan, dependency audit); the `cross-spawn` advisory is fixed by the pin (D-057). **Production ready: still NO.**
