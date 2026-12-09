@@ -147,14 +147,27 @@ export interface AuditActor {
 
 /** The people who appear in this company's log (for the "Who" filter). At most 200, by name. */
 async function loadActors(tx: Tx): Promise<AuditActor[]> {
+  // A "loose index scan": one probe of `audit_log_company_actor_idx` per person (the next actor id above the last one found,
+  // then that person's newest non-empty name), instead of aggregating every audit row of the company, which cost 7.7 s at 10,000
+  // voucher lines (docs/performance-baseline.md, finding F-7). The people come out in id order and the LIMIT stops the walk.
   const rows = await tx.$queryRaw<{ id: string; snapshot: string | null; live: string | null }[]>`
-    SELECT a.actor_user_id::text AS id,
-           (array_agg(a.actor_name ORDER BY a.id DESC) FILTER (WHERE a.actor_name IS NOT NULL))[1] AS snapshot,
-           max(u.full_name) AS live
-      FROM app.audit_log a
-      LEFT JOIN app.users u ON u.id = a.actor_user_id
-     WHERE a.company_id = app.current_company_id() AND a.actor_user_id IS NOT NULL
-     GROUP BY a.actor_user_id
+    WITH RECURSIVE actors AS (
+      (SELECT a.actor_user_id FROM app.audit_log a
+        WHERE a.company_id = app.current_company_id() AND a.actor_user_id IS NOT NULL
+        ORDER BY a.actor_user_id LIMIT 1)
+      UNION ALL
+      SELECT (SELECT a.actor_user_id FROM app.audit_log a
+               WHERE a.company_id = app.current_company_id() AND a.actor_user_id > s.actor_user_id
+               ORDER BY a.actor_user_id LIMIT 1)
+        FROM actors s WHERE s.actor_user_id IS NOT NULL
+    )
+    SELECT s.actor_user_id::text AS id,
+           (SELECT a.actor_name FROM app.audit_log a
+             WHERE a.company_id = app.current_company_id() AND a.actor_user_id = s.actor_user_id AND a.actor_name IS NOT NULL
+             ORDER BY a.id DESC LIMIT 1) AS snapshot,
+           (SELECT u.full_name FROM app.users u WHERE u.id = s.actor_user_id) AS live
+      FROM actors s
+     WHERE s.actor_user_id IS NOT NULL
      LIMIT 200`;
   return rows
     .map((r) => {

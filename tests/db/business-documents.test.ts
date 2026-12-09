@@ -825,7 +825,7 @@ describe("AC-4: immutability: a draft is editable, an issued document never chan
           [id],
         ),
       ).toBe("kg_document_immutable");
-      expect(await count(s, "business_documents")).toBe(1); // nothing was deleted
+      expect(await count(s, "business_documents", "company_id = $1", [b.company])).toBe(1); // nothing was deleted (this company only: the direct UPDATE above ran as the table owner, who sees every company)
     });
   });
 

@@ -405,12 +405,16 @@ async function loadRecentVouchers(tx: Tx): Promise<RecentVoucher[]> {
  * list; the full log has everything.
  */
 async function loadActivity(tx: Tx): Promise<ActivityRow[]> {
+  // `ORDER BY a.id`, not `ORDER BY id`: a bare name in ORDER BY means the OUTPUT column first, and the output column `id` is the
+  // text `a.id::text`, so the unqualified form sorted as TEXT (ids 99999 and 99998 came before 113724: wrong rows, and a sort of
+  // the company's whole log). The company is filtered explicitly so that the (company_id, id DESC) index can serve the newest
+  // rows; row-level security applies on top (`audit.view`, the same company), so no row is added by the explicit filter.
   const rows = await tx.$queryRaw<{ id: string; at: string; source: string; action: string; entity_type: string }[]>`
-    SELECT id::text AS id, to_char(occurred_at AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD HH24:MI') AS at,
-           source, action, entity_type
-      FROM app.audit_log
-     WHERE entity_type <> 'voucher_lines'
-     ORDER BY id DESC
+    SELECT a.id::text AS id, to_char(a.occurred_at AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD HH24:MI') AS at,
+           a.source, a.action, a.entity_type
+      FROM app.audit_log a
+     WHERE a.company_id = app.current_company_id() AND a.entity_type <> 'voucher_lines'
+     ORDER BY a.id DESC
      LIMIT ${RECENT_LIMIT}::int`;
   return rows.map((r) => ({
     id: r.id,

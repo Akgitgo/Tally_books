@@ -273,11 +273,14 @@ export async function getLedgerStatement(
         CROSS JOIN yr
        WHERE l.company_id = app.current_company_id() AND l.ledger_id = ${id}::uuid
          AND v.status = 'posted' AND v.voucher_date <= ${period.to}::date`;
+    // `opening AS MATERIALIZED`: computed ONCE whatever the planner estimates. Without it, a small company's busy ledger in tables
+    // that also hold bigger companies made the planner expect a handful of rows, inline the aggregate as the inner side of a
+    // nested loop and re-run it once per statement line (164 times, 40 s: docs/performance-baseline.md, finding F-3).
     const rows = await tx.$queryRaw<StatementRow[]>`
       WITH yr AS (
         SELECT max(fy.start_date) AS fy_start FROM app.financial_years fy
          WHERE fy.company_id = app.current_company_id() AND fy.start_date <= ${period.from}::date
-      ), opening AS (
+      ), opening AS MATERIALIZED (
         SELECT coalesce(sum(l.debit::numeric - l.credit::numeric), 0) AS net
           FROM app.voucher_lines l
           JOIN app.vouchers v ON v.company_id = l.company_id AND v.id = l.voucher_id

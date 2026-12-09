@@ -181,6 +181,21 @@ async function loadOpenInvoices(
      ORDER BY v.voucher_date, v.posted_at, v.id`;
 }
 
+/**
+ * The open invoices grouped by party, built ONCE (each party's list keeps the oldest-first order of `open`). Picking a party's
+ * invoices with `open.filter(...)` inside a loop over the parties was O(parties x invoices): 2,000 parties against 11,759
+ * invoices at 200,000 posted lines (docs/performance-baseline.md, finding F-6).
+ */
+function groupByParty(open: readonly OpenInvoiceRow[]): Map<string, OpenInvoiceRow[]> {
+  const byParty = new Map<string, OpenInvoiceRow[]>();
+  for (const row of open) {
+    const list = byParty.get(row.party_id);
+    if (list) list.push(row);
+    else byParty.set(row.party_id, [row]);
+  }
+  return byParty;
+}
+
 /** Net debit minus credit of POSTED lines on each of these ledgers as at `asOf` (null = no limit): the Parties / Trial Balance logic. */
 async function loadNetBalances(tx: Tx, asOf: string | null, ledgerIds: readonly string[]): Promise<Map<string, Money>> {
   if (ledgerIds.length === 0) return new Map();
@@ -221,12 +236,17 @@ async function paymentStatuses(
   const open = await loadOpenInvoices(tx, kind, null, unique);
   const net = await loadNetBalances(tx, null, unique);
   const today = todayInIndia();
+  const openByParty = groupByParty(open);
   for (const partyId of unique) {
     const allocation = allocateOldestFirst({
       balance: naturalBalance(kind, net.get(partyId)).toString(),
-      invoices: open
-        .filter((o) => o.party_id === partyId)
-        .map((o) => ({ id: o.id, number: o.number, date: o.date, dueDate: o.due_date, total: o.total })),
+      invoices: (openByParty.get(partyId) ?? []).map((o) => ({
+        id: o.id,
+        number: o.number,
+        date: o.date,
+        dueDate: o.due_date,
+        total: o.total,
+      })),
       asOf: today,
     });
     for (const i of allocation.invoices)
@@ -1309,13 +1329,18 @@ export async function getAgeing(
     );
 
     const parties: AgeingParty[] = [];
+    const openByParty = groupByParty(open);
     for (const ledger of ledgers) {
       const balance = naturalBalance(kind, net.get(ledger.id));
       const allocation = allocateOldestFirst({
         balance: balance.toString(),
-        invoices: open
-          .filter((o) => o.party_id === ledger.id)
-          .map((o) => ({ id: o.id, number: o.number, date: o.date, dueDate: o.due_date, total: o.total })),
+        invoices: (openByParty.get(ledger.id) ?? []).map((o) => ({
+          id: o.id,
+          number: o.number,
+          date: o.date,
+          dueDate: o.due_date,
+          total: o.total,
+        })),
         asOf,
       });
       const outstanding = allocation.invoices.filter(
