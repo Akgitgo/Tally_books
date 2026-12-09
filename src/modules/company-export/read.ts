@@ -2,6 +2,7 @@ import "server-only";
 import type { Tx } from "@/lib/db";
 import { auditCsvRows, loadAuditChunk, readRetention } from "@/modules/audit";
 import { OPENING_NARRATION } from "@/modules/opening-balances";
+import { GST_LEDGER_SPECS } from "@/modules/gst";
 import { loadCompanyPolicies } from "@/modules/policies";
 import { trialBalanceInTransaction } from "@/modules/reports";
 import { AUDIT_CHUNK_ROWS, EXPORT_SCOPE, withinRowCap } from "./limits";
@@ -11,13 +12,18 @@ import type {
   ExportData,
   ExportMoment,
   GroupRow,
+  GstLedgerRow,
+  GstRegistrationRow,
   InvoiceLineRow,
   InvoiceRow,
+  InvoiceTaxLineRow,
   ItemRow,
   LedgerRow,
   MemberRow,
   MovementRow,
   OpeningRow,
+  PartyTaxRow,
+  TaxRateRow,
   VoucherLineRow,
   VoucherRow,
   YearRow,
@@ -29,6 +35,13 @@ import type {
  * every query is the verified person's own (row-level security applies on top of the explicit company predicate), nothing
  * is written here, and no database function was added for it. Amounts and quantities are read as decimal TEXT; people are
  * read as NAMES only (no user id and no e-mail address leaves the database); instants are India time with the offset.
+ *
+ * GST RECORDS (workstream H) are read the same way: queries on the five GST tables and the GST columns of the invoices, in
+ * THIS transaction. The GST module's own read functions each open a transaction of their own, so they could not give the same
+ * moment as the rest of the copy; only its fixed list of the six ledger heads is reused. The tables are read with the permissions
+ * the copy already requires (`vouchers.view` for the registration, the six ledgers, the rates and the tax lines; `accounts.view`
+ * for a party's GSTIN), and the database applies its row-level policies on top. Nothing is worked out here: every figure is
+ * the value saved with the invoice.
  *
  * ONE TRANSACTION, ONE MOMENT. The database default isolation gives each statement its own snapshot, so a second person
  * posting a voucher while the bundle is being read could split a voucher from its lines. To make that visible instead of
@@ -48,6 +61,9 @@ export interface Fingerprint {
   items: number;
   movements: number;
   adjustmentLines: number;
+  rateRows: number;
+  partyDetailRows: number;
+  taxLineRows: number;
   members: number;
   audit: number;
   auditNewest: string;
@@ -65,6 +81,9 @@ async function fingerprint(tx: Tx): Promise<Fingerprint> {
            (SELECT count(*) FROM app.items WHERE company_id = app.current_company_id())::int AS items,
            (SELECT count(*) FROM app.stock_movements WHERE company_id = app.current_company_id())::int AS movements,
            (SELECT count(*) FROM app.stock_adjustment_lines WHERE company_id = app.current_company_id())::int AS "adjustmentLines",
+           (SELECT count(*) FROM app.tax_rates WHERE company_id = app.current_company_id())::int AS "rateRows",
+           (SELECT count(*) FROM app.party_tax_details WHERE company_id = app.current_company_id())::int AS "partyDetailRows",
+           (SELECT count(*) FROM app.invoice_tax_lines WHERE company_id = app.current_company_id())::int AS "taxLineRows",
            (SELECT count(*) FROM app.memberships WHERE company_id = app.current_company_id())::int AS members,
            (SELECT count(*) FROM app.audit_log WHERE company_id = app.current_company_id())::int AS audit,
            (SELECT coalesce(max(id), 0) FROM app.audit_log WHERE company_id = app.current_company_id())::text AS "auditNewest"`;
@@ -85,6 +104,9 @@ export function exceedsRowCap(f: Fingerprint): boolean {
     f.items,
     f.movements,
     f.adjustmentLines,
+    f.rateRows,
+    f.partyDetailRows,
+    f.taxLineRows,
     f.members,
     f.audit,
   ].some((n) => !withinRowCap(n));
@@ -233,7 +255,9 @@ async function readInvoices(tx: Tx): Promise<InvoiceRow[]> {
     SELECT i.voucher_id::text AS "voucherId", i.kind, v.number, v.voucher_date::text AS date, v.status,
            i.party_ledger_id::text AS "partyId", pl.name AS "partyName", i.due_date::text AS "dueDate",
            i.party_reference AS "partyReference", i.notes, i.subtotal::text AS subtotal, i.round_off::text AS "roundOff",
-           i.total::text AS total
+           i.total::text AS total, i.tax_total::text AS "taxTotal", i.gst_taxed AS "gstTaxed",
+           i.tax_rounding AS "taxRounding", i.place_of_supply AS "placeOfSupply", i.company_gstin AS "companyGstin",
+           i.company_state AS "companyState", i.party_gstin AS "partyGstin", i.party_state AS "partyState"
       FROM app.invoices i
       JOIN app.vouchers v ON v.company_id = i.company_id AND v.id = i.voucher_id
       JOIN app.ledgers pl ON pl.company_id = i.company_id AND pl.id = i.party_ledger_id
@@ -245,12 +269,17 @@ async function readInvoiceLines(tx: Tx): Promise<InvoiceLineRow[]> {
   return tx.$queryRaw<InvoiceLineRow[]>`
     SELECT il.voucher_id::text AS "voucherId", v.number AS "invoiceNumber", i.kind, il.line_no::int AS "lineNo",
            il.description, il.item_id::text AS "itemId", it.name AS "itemName", il.quantity::text AS quantity,
-           il.rate::text AS rate, il.amount::text AS amount, il.ledger_id::text AS "ledgerId", lg.name AS "ledgerName"
+           il.rate::text AS rate, il.amount::text AS amount, il.ledger_id::text AS "ledgerId", lg.name AS "ledgerName",
+           il.hsn_sac AS "hsnSac", il.tax_rate_id::text AS "taxRateId", tr.name AS "taxRateName",
+           il.tax_rate_percent::numeric(6,3)::text AS "taxRatePercent",
+           CASE WHEN il.tax_rate_id IS NULL THEN NULL ELSE il.amount::text END AS "taxableValue",
+           il.cgst::text AS cgst, il.sgst::text AS sgst, il.igst::text AS igst
       FROM app.invoice_lines il
       JOIN app.invoices i ON i.company_id = il.company_id AND i.voucher_id = il.voucher_id
       JOIN app.vouchers v ON v.company_id = il.company_id AND v.id = il.voucher_id
       JOIN app.ledgers lg ON lg.company_id = il.company_id AND lg.id = il.ledger_id
       LEFT JOIN app.items it ON it.company_id = il.company_id AND it.id = il.item_id
+      LEFT JOIN app.tax_rates tr ON tr.company_id = il.company_id AND tr.id = il.tax_rate_id
      WHERE il.company_id = app.current_company_id()
      ORDER BY v.voucher_date, i.kind, length(v.number), v.number, il.voucher_id, il.line_no`;
 }
@@ -261,10 +290,12 @@ async function readItems(tx: Tx): Promise<ItemRow[]> {
            it.sale_rate::text AS "saleRate", it.purchase_rate::text AS "purchaseRate",
            coalesce(sp.qty::text, '0.000') AS "onHand", coalesce(sp.value::text, '0.00') AS "stockValue",
            to_char(it.created_at AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD"T"HH24:MI:SS"+05:30"') AS "createdAtIst",
-           CASE WHEN it.created_by IS NULL THEN NULL ELSE coalesce(u.full_name, '') END AS "createdBy"
+           CASE WHEN it.created_by IS NULL THEN NULL ELSE coalesce(u.full_name, '') END AS "createdBy",
+           it.hsn_sac AS "hsnSac", it.default_tax_rate_id::text AS "defaultTaxRateId", tr.name AS "defaultTaxRateName"
       FROM app.items it
       LEFT JOIN app.stock_positions sp ON sp.company_id = it.company_id AND sp.item_id = it.id
       LEFT JOIN app.users u ON u.id = it.created_by
+      LEFT JOIN app.tax_rates tr ON tr.company_id = it.company_id AND tr.id = it.default_tax_rate_id
      WHERE it.company_id = app.current_company_id()
      ORDER BY lower(it.name), it.id`;
 }
@@ -295,6 +326,74 @@ async function readAdjustmentLines(tx: Tx): Promise<AdjustmentLineRow[]> {
       JOIN app.items it ON it.company_id = a.company_id AND it.id = a.item_id
      WHERE a.company_id = app.current_company_id()
      ORDER BY v.voucher_date, length(v.number), v.number, a.voucher_id, a.line_no`;
+}
+
+/** The company's GST registration as recorded, or `null` when none was (a company that never recorded GST). */
+async function readGstRegistration(tx: Tx): Promise<GstRegistrationRow | null> {
+  const [row] = await tx.$queryRaw<GstRegistrationRow[]>`
+    SELECT r.registration_type AS type, r.gstin, r.state_code AS "stateCode",
+           to_char(r.updated_at AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD"T"HH24:MI:SS"+05:30"') AS "updatedAtIst",
+           CASE WHEN r.updated_by IS NULL THEN NULL ELSE coalesce(u.full_name, '') END AS "updatedBy"
+      FROM app.gst_registration r
+      LEFT JOIN app.users u ON u.id = r.updated_by
+     WHERE r.company_id = app.current_company_id()`;
+  return row ?? null;
+}
+
+/** The six ledgers the company chose for GST, in the fixed order of the GST module's list; empty until they were chosen. */
+async function readGstLedgers(tx: Tx): Promise<GstLedgerRow[]> {
+  const [chosen] = await tx.$queryRaw<{ ids: string[] }[]>`
+    SELECT ARRAY[s.output_cgst_ledger_id::text, s.output_sgst_ledger_id::text, s.output_igst_ledger_id::text,
+                 s.input_cgst_ledger_id::text, s.input_sgst_ledger_id::text, s.input_igst_ledger_id::text] AS ids
+      FROM app.gst_settings s WHERE s.company_id = app.current_company_id()`;
+  if (!chosen) return [];
+  const named = await tx.$queryRaw<{ id: string; name: string; isActive: boolean }[]>`
+    SELECT l.id::text AS id, l.name, l.is_active AS "isActive"
+      FROM app.ledgers l WHERE l.company_id = app.current_company_id() AND l.id = ANY(${chosen.ids}::uuid[])`;
+  const byId = new Map(named.map((n) => [n.id, n]));
+  return GST_LEDGER_SPECS.flatMap((spec, i): GstLedgerRow[] => {
+    const ledgerId = chosen.ids[i] ?? "";
+    const found = byId.get(ledgerId);
+    return found ? [{ head: spec.label, ledgerId, ledgerName: found.name, isActive: found.isActive }] : [];
+  });
+}
+
+async function readTaxRates(tx: Tx): Promise<TaxRateRow[]> {
+  return tx.$queryRaw<TaxRateRow[]>`
+    SELECT t.id::text AS id, t.name, t.rate_percent::numeric(6,3)::text AS "ratePercent", t.is_active AS "isActive",
+           to_char(t.created_at AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD"T"HH24:MI:SS"+05:30"') AS "createdAtIst",
+           CASE WHEN t.created_by IS NULL THEN NULL ELSE coalesce(u.full_name, '') END AS "createdBy",
+           to_char(t.updated_at AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD"T"HH24:MI:SS"+05:30"') AS "updatedAtIst"
+      FROM app.tax_rates t
+      LEFT JOIN app.users u ON u.id = t.created_by
+     WHERE t.company_id = app.current_company_id()
+     ORDER BY t.rate_percent, lower(t.name), t.id`;
+}
+
+async function readPartyTax(tx: Tx): Promise<PartyTaxRow[]> {
+  return tx.$queryRaw<PartyTaxRow[]>`
+    SELECT p.ledger_id::text AS "ledgerId", l.name AS "partyName", l.party_kind AS "partyKind", p.gstin,
+           p.state_code AS "stateCode",
+           to_char(p.updated_at AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD"T"HH24:MI:SS"+05:30"') AS "updatedAtIst",
+           CASE WHEN p.updated_by IS NULL THEN NULL ELSE coalesce(u.full_name, '') END AS "updatedBy"
+      FROM app.party_tax_details p
+      JOIN app.ledgers l ON l.company_id = p.company_id AND l.id = p.ledger_id
+      LEFT JOIN app.users u ON u.id = p.updated_by
+     WHERE p.company_id = app.current_company_id()
+     ORDER BY lower(l.name), p.ledger_id`;
+}
+
+/** The tax of each invoice per rate as it was saved (drafts included: the status says so). */
+async function readInvoiceTaxLines(tx: Tx): Promise<InvoiceTaxLineRow[]> {
+  return tx.$queryRaw<InvoiceTaxLineRow[]>`
+    SELECT t.voucher_id::text AS "voucherId", v.number AS "invoiceNumber", i.kind, v.status, v.voucher_date::text AS date,
+           t.rate_percent::numeric(6,3)::text AS "ratePercent", t.taxable::text AS taxable, t.cgst::text AS cgst,
+           t.sgst::text AS sgst, t.igst::text AS igst
+      FROM app.invoice_tax_lines t
+      JOIN app.invoices i ON i.company_id = t.company_id AND i.voucher_id = t.voucher_id
+      JOIN app.vouchers v ON v.company_id = t.company_id AND v.id = t.voucher_id
+     WHERE t.company_id = app.current_company_id()
+     ORDER BY v.voucher_date, i.kind, length(v.number), v.number, t.voucher_id, t.rate_percent`;
 }
 
 /** Name, role, state and the day added: NOT the e-mail address and NOT the user id (neither is selected). */
@@ -346,6 +445,11 @@ export async function readCompanyData(tx: Tx): Promise<ReadOutcome> {
   const items = await readItems(tx);
   const movements = await readMovements(tx);
   const adjustmentLines = await readAdjustmentLines(tx);
+  const gstRegistration = await readGstRegistration(tx);
+  const gstLedgers = await readGstLedgers(tx);
+  const taxRates = await readTaxRates(tx);
+  const partyTax = await readPartyTax(tx);
+  const invoiceTaxLines = await readInvoiceTaxLines(tx);
   const members = await readMembers(tx);
   const trialBalances: YearTrialBalance[] = [];
   for (const year of years) {
@@ -368,6 +472,9 @@ export async function readCompanyData(tx: Tx): Promise<ReadOutcome> {
     [items.length, after.items],
     [movements.length, after.movements],
     [adjustmentLines.length, after.adjustmentLines],
+    [taxRates.length, after.rateRows],
+    [partyTax.length, after.partyDetailRows],
+    [invoiceTaxLines.length, after.taxLineRows],
     [members.length, after.members],
     [auditCsv.length - 1, after.audit],
   ];
@@ -390,6 +497,11 @@ export async function readCompanyData(tx: Tx): Promise<ReadOutcome> {
       items,
       movements,
       adjustmentLines,
+      gstRegistration,
+      gstLedgers,
+      taxRates,
+      partyTax,
+      invoiceTaxLines,
       members,
       trialBalances,
       auditCsv,

@@ -39,6 +39,16 @@ export const NAV_GROUPS: readonly NavGroupDef[] = [
     ],
   },
   {
+    // Phase 3c: business documents that never post (a quotation or an order is not a tax invoice and changes no books).
+    // They need no new permission: the vouchers.* ones apply.
+    label: "Quotes and orders",
+    items: [
+      { path: "/quotations", label: "Quotations", icon: "file-text", needs: ["vouchers.view"] },
+      { path: "/sales-orders", label: "Sales orders", icon: "trending-up", needs: ["vouchers.view"] },
+      { path: "/purchase-orders", label: "Purchase orders", icon: "trending-down", needs: ["vouchers.view"] },
+    ],
+  },
+  {
     label: "Books",
     items: [
       { path: "/accounts", label: "Accounts", icon: "book", needs: ["accounts.view"] },

@@ -4,7 +4,8 @@
  * been verified by a Chartered Accountant and these tests make no statement of legal compliance.
  *   - an Owner finds "Export books" in the sidebar, reads what is and is not in the file, downloads the ZIP;
  *   - the file name, the ZIP itself (every entry's CRC-32, read here by a reader that is not the application's), the
- *     manifest (the exact sentence, company name, GST "not included yet", row counts and SHA-256 values that match the files),
+ *     manifest (the exact sentence, company name, the GST files listed and "GST data not included yet" gone, row counts and
+ *     SHA-256 values that match the files; a company that never recorded GST has the five GST files with only their header),
  *     the posted journal in the voucher lines and in the trial balance, no e-mail address anywhere;
  *   - the download is recorded as the application event `audit.exported` and nothing else (never the data), and the page then
  *     says when and by whom the last copy was taken;
@@ -181,7 +182,10 @@ test.describe("whole-company export (D-063)", () => {
     await expect(page.getByText(SENTENCE)).toBeVisible();
     await expect(page.getByText("The file is not encrypted", { exact: false })).toBeVisible();
     await expect(page.getByRole("heading", { name: "What is not in the file" })).toBeVisible();
-    await expect(page.getByText("GST data not included yet", { exact: false })).toBeVisible();
+    // the GST records are in the copy now: the old "not included yet" line is gone and what does not exist is named instead
+    await expect(page.getByText("GST data not included yet", { exact: false })).toHaveCount(0);
+    await expect(page.getByText("e-way bill", { exact: false }).first()).toBeVisible();
+    await expect(page.getByText("The GST records the company has entered", { exact: false })).toBeVisible();
     await expect(page.getByText("No copy has been downloaded yet.")).toBeVisible();
     await expect(page.locator("main")).not.toContainText(/compliant|legally sufficient/i);
 
@@ -219,9 +223,14 @@ test.describe("whole-company export (D-063)", () => {
       "voucher_lines.csv",
       "invoices.csv",
       "invoice_lines.csv",
+      "invoice_tax_lines.csv",
       "items.csv",
       "stock_movements.csv",
       "stock_adjustment_lines.csv",
+      "gst_registration.csv",
+      "gst_ledgers.csv",
+      "tax_rates.csv",
+      "party_tax_details.csv",
       "trial_balance_2025-26.csv",
       "audit_log.csv",
       "members.csv",
@@ -245,7 +254,8 @@ test.describe("whole-company export (D-063)", () => {
     expect(manifest.company_name).toBe(name);
     expect(manifest.exported_at_utc).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
     expect(manifest.exported_at_ist).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+05:30$/);
-    expect(manifest.not_included[0]).toContain("GST data not included yet");
+    expect(manifest.not_included.join(" ")).not.toContain("GST data not included yet");
+    expect(manifest.not_included.join(" ")).toMatch(/e-way bill/);
     expect(manifest.not_included.join(" ")).not.toMatch(/compliant|legally sufficient/i);
     const listed = manifest.files.map((f) => f.name);
     expect(listed).toEqual(names.filter((n) => n !== "manifest.json")); // the manifest cannot hold its own hash
@@ -266,6 +276,16 @@ test.describe("whole-company export (D-063)", () => {
       "the posted journal's amount, as exact text",
     ).toBe(true);
     expect(csv("vouchers.csv").length - 1).toBe(1); // the one journal
+    // this company never recorded GST: the five GST files exist and hold only their column headings
+    for (const gstFile of [
+      "gst_registration.csv",
+      "gst_ledgers.csv",
+      "tax_rates.csv",
+      "party_tax_details.csv",
+      "invoice_tax_lines.csv",
+    ]) {
+      expect(csv(gstFile), gstFile).toHaveLength(1);
+    }
     const tb = csv("trial_balance_2025-26.csv");
     expect(
       tb.flat().filter((c) => c === "1234.50").length,

@@ -9,8 +9,13 @@
  *
  * Every file starts with a header row. Posted, draft and discarded vouchers are all exported and marked by the Status
  * column; only the trial balance reads posted vouchers alone (and says so in its description).
+ *
+ * GST (workstream H): the five GST files and the GST columns of the invoice, invoice-line and item files hold the values the
+ * company recorded and the invoice saved; nothing is worked out here. A GSTIN, a state code and an HSN/SAC code are TEXT cells
+ * (a code that starts with 0 keeps it in the file); a tax rate percentage and every tax amount are decimal text written as a number cell.
  */
 import { csvAmount, type CsvCell } from "@/lib/csv";
+import { gstStateName } from "@/lib/gst/states";
 import { CHOICE_KEYS, choiceDefinition, choiceValue, NOT_VERIFIED_NOTE, RETENTION_SENTENCE } from "@/modules/policies";
 import { trialBalanceCsv } from "@/modules/reports";
 import { trialBalanceFileName } from "./limits";
@@ -304,6 +309,15 @@ export function invoiceRows(data: ExportData): CsvCell[][] {
       "Subtotal",
       "Round off",
       "Total",
+      "Tax total",
+      "GST taxed",
+      "Tax rounding option",
+      "Place of supply (state code)",
+      "Place of supply (state)",
+      "Company GSTIN",
+      "Company state code",
+      "Party GSTIN",
+      "Party state code",
     ],
   ];
   for (const i of data.invoices) {
@@ -321,6 +335,15 @@ export function invoiceRows(data: ExportData): CsvCell[][] {
       csvAmount(i.subtotal),
       csvAmount(i.roundOff),
       csvAmount(i.total),
+      csvAmount(i.taxTotal),
+      yesNo(i.gstTaxed),
+      i.taxRounding,
+      i.placeOfSupply,
+      gstStateName(i.placeOfSupply),
+      i.companyGstin,
+      i.companyState,
+      i.partyGstin,
+      i.partyState,
     ]);
   }
   return rows;
@@ -341,6 +364,14 @@ export function invoiceLineRows(data: ExportData): CsvCell[][] {
       "Amount",
       "Ledger id",
       "Ledger",
+      "HSN/SAC",
+      "Tax rate id",
+      "Tax rate",
+      "Tax rate (%)",
+      "Taxable value",
+      "CGST",
+      "SGST",
+      "IGST",
     ],
   ];
   for (const l of data.invoiceLines) {
@@ -357,6 +388,91 @@ export function invoiceLineRows(data: ExportData): CsvCell[][] {
       csvAmount(l.amount),
       l.ledgerId,
       l.ledgerName,
+      l.hsnSac,
+      l.taxRateId,
+      l.taxRateName,
+      num(l.taxRatePercent),
+      num(l.taxableValue),
+      num(l.cgst),
+      num(l.sgst),
+      num(l.igst),
+    ]);
+  }
+  return rows;
+}
+
+/** The tax of each invoice per rate, as saved with the invoice: one row per invoice and rate, CGST, SGST and IGST in columns. */
+export function invoiceTaxLineRows(data: ExportData): CsvCell[][] {
+  const rows: CsvCell[][] = [
+    ["Voucher id", "Invoice number", "Kind", "Status", "Date", "Tax rate (%)", "Taxable value", "CGST", "SGST", "IGST"],
+  ];
+  for (const t of data.invoiceTaxLines) {
+    rows.push([
+      t.voucherId,
+      t.invoiceNumber,
+      t.kind,
+      t.status,
+      t.date,
+      csvAmount(t.ratePercent),
+      csvAmount(t.taxable),
+      csvAmount(t.cgst),
+      csvAmount(t.sgst),
+      csvAmount(t.igst),
+    ]);
+  }
+  return rows;
+}
+
+/** The registration as recorded: one row, or only the header for a company that recorded none. */
+export function gstRegistrationRows(data: ExportData): CsvCell[][] {
+  const rows: CsvCell[][] = [
+    ["Registration type", "GSTIN", "State code", "State", "Last changed at (IST)", "Last changed by"],
+  ];
+  const r = data.gstRegistration;
+  if (r) rows.push([r.type, r.gstin, r.stateCode, gstStateName(r.stateCode), r.updatedAtIst, personName(r.updatedBy)]);
+  return rows;
+}
+
+/** The six ledgers chosen for GST, by their fixed heads; only the header until the company chose them. */
+export function gstLedgerRows(data: ExportData): CsvCell[][] {
+  const rows: CsvCell[][] = [["GST head", "Ledger id", "Ledger", "Active"]];
+  for (const l of data.gstLedgers) rows.push([l.head, l.ledgerId, l.ledgerName, yesNo(l.isActive)]);
+  return rows;
+}
+
+export function taxRateRows(data: ExportData): CsvCell[][] {
+  const rows: CsvCell[][] = [
+    ["Id", "Name", "Rate (%)", "Active", "Created at (IST)", "Created by", "Last changed at (IST)"],
+  ];
+  for (const t of data.taxRates) {
+    rows.push([
+      t.id,
+      t.name,
+      csvAmount(t.ratePercent),
+      yesNo(t.isActive),
+      t.createdAtIst,
+      personName(t.createdBy),
+      t.updatedAtIst,
+    ]);
+  }
+  return rows;
+}
+
+/** Only the parties that have a GSTIN or a state recorded (the others are in parties.csv). */
+export function partyTaxRows(data: ExportData): CsvCell[][] {
+  const rows: CsvCell[][] = [
+    ["Ledger id", "Party", "Kind", "GSTIN", "State code", "State", "Last changed at (IST)", "Last changed by"],
+  ];
+  for (const p of data.partyTax) {
+    rows.push([
+      p.ledgerId,
+      p.partyName,
+      p.partyKind,
+      p.gstin,
+      p.stateCode,
+      gstStateName(p.stateCode),
+      p.updatedAtIst,
+      personName(p.updatedBy),
     ]);
   }
   return rows;
@@ -376,6 +492,9 @@ export function itemRows(data: ExportData): CsvCell[][] {
       "Stock value",
       "Created at (IST)",
       "Created by",
+      "HSN/SAC",
+      "Default tax rate id",
+      "Default tax rate",
     ],
   ];
   for (const i of data.items) {
@@ -391,6 +510,9 @@ export function itemRows(data: ExportData): CsvCell[][] {
       csvAmount(i.stockValue),
       i.createdAtIst,
       personName(i.createdBy),
+      i.hsnSac,
+      i.defaultTaxRateId,
+      i.defaultTaxRateName,
     ]);
   }
   return rows;
@@ -534,13 +656,26 @@ export function buildExportFiles(data: ExportData): ExportFile[] {
     },
     {
       name: "invoices.csv",
-      description: "Sales invoices and purchase bills (one row each), including drafts.",
+      description:
+        "Sales invoices and purchase bills (one row each), including drafts, with the GST details saved on each: the tax total, the place of supply, the GSTINs and states, and the tax-rounding option in force when it was saved. Blank on an invoice without tax.",
       rows: invoiceRows(data),
     },
-    { name: "invoice_lines.csv", description: "The lines of every invoice and bill.", rows: invoiceLineRows(data) },
+    {
+      name: "invoice_lines.csv",
+      description:
+        "The lines of every invoice and bill, with the HSN/SAC code and the tax rate copied onto each line when it was saved. The tax of a single line (CGST, SGST, IGST) is filled only for invoices saved under the 'Round each tax line' option; the tax of every invoice is in invoice_tax_lines.csv.",
+      rows: invoiceLineRows(data),
+    },
+    {
+      name: "invoice_tax_lines.csv",
+      description:
+        "The tax of each invoice and bill, one row per invoice and tax rate: the taxable value and the CGST, SGST and IGST saved with the invoice. Drafts are included (see Status).",
+      rows: invoiceTaxLineRows(data),
+    },
     {
       name: "items.csv",
-      description: "The items, with the quantity on hand and stock value as the application holds them.",
+      description:
+        "The items, with the quantity on hand and stock value as the application holds them, and each item's HSN/SAC code and default tax rate.",
       rows: itemRows(data),
     },
     {
@@ -553,6 +688,29 @@ export function buildExportFiles(data: ExportData): ExportFile[] {
       name: "stock_adjustment_lines.csv",
       description: "The lines of stock adjustment vouchers (opening stock, count differences), including drafts.",
       rows: adjustmentLineRows(data),
+    },
+    {
+      name: "gst_registration.csv",
+      description:
+        "The company's GST registration as recorded: type (regular, composition or unregistered), GSTIN and state. Only the header when none was recorded.",
+      rows: gstRegistrationRows(data),
+    },
+    {
+      name: "gst_ledgers.csv",
+      description:
+        "The six ledgers the company chose for GST postings (output and input CGST, SGST and IGST). Only the header until they were chosen.",
+      rows: gstLedgerRows(data),
+    },
+    {
+      name: "tax_rates.csv",
+      description: "The tax rates the company entered (name, percentage, active). None is built into the application.",
+      rows: taxRateRows(data),
+    },
+    {
+      name: "party_tax_details.csv",
+      description:
+        "The GSTIN and state recorded for customers and suppliers. A party with none recorded is not listed.",
+      rows: partyTaxRows(data),
     },
   ];
   const taken = new Set(files.map((f) => f.name));

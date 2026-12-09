@@ -18,6 +18,9 @@ describe("companyDestinations", () => {
       "Parties",
       "Vouchers",
       "Invoices",
+      "Quotations",
+      "Sales orders",
+      "Purchase orders",
       "Items",
       "Stock",
       "Reports",
@@ -40,6 +43,9 @@ describe("companyDestinations", () => {
       "New sales invoice",
       "New purchase bill",
       "Invoice settings",
+      "New quotation",
+      "New sales order",
+      "New purchase order",
       "Stock adjustments",
       "New stock adjustment",
       "Stock settings",
@@ -61,6 +67,9 @@ describe("companyDestinations", () => {
       "Parties",
       "Vouchers",
       "Invoices",
+      "Quotations",
+      "Sales orders",
+      "Purchase orders",
       "Items",
       "Stock",
       "Reports",
@@ -81,6 +90,9 @@ describe("companyDestinations", () => {
     ]);
     expect(labels).not.toContain("New sales invoice");
     expect(labels).not.toContain("New purchase bill");
+    expect(labels).not.toContain("New quotation");
+    expect(labels).not.toContain("New sales order");
+    expect(labels).not.toContain("New purchase order");
     expect(labels).not.toContain("New stock adjustment");
     expect(labels).not.toContain("Roles");
     expect(labels).not.toContain("Audit log");
@@ -109,6 +121,9 @@ describe("companyDestinations", () => {
     expect(labelsFor(["vouchers.view"])).toEqual([
       "Vouchers",
       "Invoices",
+      "Quotations",
+      "Sales orders",
+      "Purchase orders",
       "Stock",
       "Reports",
       "Day Book",
@@ -125,6 +140,23 @@ describe("companyDestinations", () => {
       "Stock settings",
       "GST settings",
     ]);
+  });
+
+  it("offers the quotation and order lists to vouchers.view and creating one to vouchers.create only", () => {
+    const creating = ["New quotation", "New sales order", "New purchase order"];
+    expect(labelsFor(SYSTEM_ROLES["Data Entry"])).toEqual(expect.arrayContaining(creating));
+    for (const label of creating) {
+      expect(labelsFor(SYSTEM_ROLES.Auditor)).not.toContain(label);
+      expect(labelsFor(["vouchers.view"])).not.toContain(label);
+    }
+    expect(labelsFor(["accounts.view"])).not.toContain("Quotations");
+    const byLabel = new Map(companyDestinations(COMPANY, PERMISSIONS).map((d) => [d.label, d.href]));
+    expect(byLabel.get("Quotations")).toBe(`/companies/${COMPANY}/quotations`);
+    expect(byLabel.get("Sales orders")).toBe(`/companies/${COMPANY}/sales-orders`);
+    expect(byLabel.get("Purchase orders")).toBe(`/companies/${COMPANY}/purchase-orders`);
+    expect(byLabel.get("New quotation")).toBe(`/companies/${COMPANY}/quotations/new`);
+    expect(byLabel.get("New sales order")).toBe(`/companies/${COMPANY}/sales-orders/new`);
+    expect(byLabel.get("New purchase order")).toBe(`/companies/${COMPANY}/purchase-orders/new`);
   });
 
   it("offers items to accounts.view, stock to vouchers.view and a new stock adjustment to vouchers.create only", () => {

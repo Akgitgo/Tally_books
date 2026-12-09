@@ -127,6 +127,23 @@ export const KG_MESSAGES = {
     "Choose this company's GST ledgers first (Settings, GST: output CGST, SGST and IGST, and input CGST, SGST and IGST), then try again.",
   kg_invalid_gst_ledger:
     "Output GST ledgers must be active liability ledgers and input GST ledgers active asset ledgers, all six different from each other.",
+  // Quotations, sales orders and purchase orders (Phase 3c): business documents that never post.
+  kg_invalid_document_kind: "Choose a quotation, a sales order or a purchase order.",
+  kg_invalid_document_lines: "A document needs 1 to 100 lines, each with a description, a quantity and a rate.",
+  kg_invalid_valid_until:
+    "Enter a valid-until date between 2000 and 2100, not before the quotation date. Only a quotation has one.",
+  kg_invalid_delivery_date:
+    "Enter a delivery date between 2000 and 2100, not before the order date. Only an order has one.",
+  kg_document_party_kind: "A quotation or a sales order is for a customer, and a purchase order is for a supplier.",
+  kg_document_status: "That is not possible for this document in its current state.",
+  kg_document_immutable: "An issued document cannot be changed. Revise it instead: the original is kept.",
+  kg_document_reason_required: "Cancelling needs a written reason of at least 10 characters.",
+  kg_document_not_expired: "A quotation can be marked expired only after its valid-until date has passed.",
+  kg_revision_exists: "This document already has a revision in progress. Open it, or discard it, first.",
+  kg_already_converted:
+    "An invoice or bill draft was already created from this document. Discard that draft first to create another.",
+  kg_document_ledger_required: "Choose the ledger that the lines of the new invoice or bill are posted to.",
+  kg_document_total_zero: "The total is zero after rounding to the whole rupee. Add or increase a line.",
 } as const;
 
 export type KgToken = keyof typeof KG_MESSAGES;

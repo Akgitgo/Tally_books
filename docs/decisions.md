@@ -411,6 +411,12 @@ Legend: `Proposed` = recommended by architecture review, not yet approved · `Ac
 - **Not built.** Restore or import from the ZIP, scheduled or e-mailed exports, encryption or signing of the ZIP, attachments, PDF. GST records are added in a follow-up step.
 - **Open.** The CA's view of the form and the keeping place; encryption; how often to take the copy. The platform backup and its restore path stay undecided (R-2: PITR not approved).
 
+### D-067 - Quotations, sales orders and purchase orders are business documents that never post (**Accepted (delegated 2026-12-09)**; the owner may override; no accounting rule is involved)
+- **What is built.** Three document kinds (quotation, sales order, purchase order) with their own numbers (QT-, SO-, PO-, one counter per company, kind and financial year, never reused), a draft -> issued lifecycle, status changes (accepted, rejected, expired, confirmed, cancelled, converted, superseded), revise-by-new-draft, a print page, and "create invoice draft" which copies the lines into an ordinary draft sales invoice or purchase bill that the user reviews and posts. They never post to the books, never change stock, never appear in reports, the trial balance or the stock summary. Permissions reuse `vouchers.*`; no new permission or role change. Migration `20261205000000_quotes_and_orders`; spec `docs/features/3c-quotations-and-orders.md`; TIR-076, TIR-077.
+- **Structural choices the owner may change** (none is a tax or accounting rule; full list in the spec, section 14): numbering at issue and per year; a revision is a new number that supersedes the earlier one; convert once (a second time only after the first draft is discarded); a cancel reason of at least 10 characters; no automatic expiry; issuing does not consult a locked year; the offer's total shows the whole-rupee rounding (CA-12) and the company's tax-rounding choice as a display only; the print has no address; no stock reservation.
+- **Not built.** Delivery notes, goods received notes, partial fulfilment or quantity tracking, stock reservation, advance receipts, e-mailing, PDF files, price lists, discounts. Credit and debit notes are a separate later step.
+- **Known gaps.** The whole-company export does not include these documents (they are not books); the audit viewer shows a generic line for them; `save_invoice_draft` has the same duplicate-submit race that was found and fixed in the new draft function.
+
 ---
 
 ## Part B — Open questions (must be answered by the owner / a Chartered Accountant before the listed phase)

@@ -226,6 +226,11 @@ export async function createFixture(): Promise<Fixture> {
       );
       await c.query("DELETE FROM app.invitations WHERE company_id = ANY($1::uuid[])", [companies]);
       for (const table of [
+        // Phase 3c: the quotation/order tables reference ledgers, items, tax rates and vouchers, so they go first
+        "business_document_tax_lines",
+        "business_document_lines",
+        "business_documents",
+        "business_document_sequences",
         "stock_layers",
         "stock_positions",
         "stock_movements",

@@ -121,6 +121,15 @@ export interface InvoiceRow {
   subtotal: string;
   roundOff: string;
   total: string;
+  /** The GST snapshot saved with the invoice (workstream H). All of it is empty/false/"0.00" on an invoice without tax. */
+  taxTotal: string;
+  gstTaxed: boolean;
+  taxRounding: string | null;
+  placeOfSupply: string | null;
+  companyGstin: string | null;
+  companyState: string | null;
+  partyGstin: string | null;
+  partyState: string | null;
 }
 
 export interface InvoiceLineRow {
@@ -136,6 +145,18 @@ export interface InvoiceLineRow {
   amount: string;
   ledgerId: string;
   ledgerName: string;
+  /** GST on the line (workstream H): copied onto the line when the invoice was saved; `null` on a line without a tax rate. */
+  hsnSac: string | null;
+  taxRateId: string | null;
+  taxRateName: string | null;
+  /** The percentage copied onto the line, as decimal text with three decimals ("18.000"). */
+  taxRatePercent: string | null;
+  /** The line's own `amount`, for a line that carries a tax rate (the taxable value of the line); `null` otherwise. */
+  taxableValue: string | null;
+  /** The tax of the line itself: stored only for invoices saved under "round each tax line", `null` otherwise. */
+  cgst: string | null;
+  sgst: string | null;
+  igst: string | null;
 }
 
 export interface ItemRow {
@@ -150,6 +171,9 @@ export interface ItemRow {
   stockValue: string;
   createdAtIst: string;
   createdBy: string | null;
+  hsnSac: string | null;
+  defaultTaxRateId: string | null;
+  defaultTaxRateName: string | null;
 }
 
 export interface MovementRow {
@@ -192,6 +216,59 @@ export interface MemberRow {
   addedAtIst: string;
 }
 
+/** The company's GST registration as recorded (`gst_registration`, at most one row). `type` is the stored word. */
+export interface GstRegistrationRow {
+  type: string;
+  gstin: string | null;
+  stateCode: string | null;
+  updatedAtIst: string;
+  updatedBy: string | null;
+}
+
+/** One of the six ledgers the company chose for GST postings (`gst_settings`), by its fixed label ("Output CGST" ...). */
+export interface GstLedgerRow {
+  head: string;
+  ledgerId: string;
+  ledgerName: string;
+  isActive: boolean;
+}
+
+/** A tax rate the company entered (`tax_rates`). The percentage is decimal text with three decimals ("18.000"). */
+export interface TaxRateRow {
+  id: string;
+  name: string;
+  ratePercent: string;
+  isActive: boolean;
+  createdAtIst: string;
+  createdBy: string | null;
+  updatedAtIst: string;
+}
+
+/** The GSTIN and state recorded for a party (`party_tax_details`). */
+export interface PartyTaxRow {
+  ledgerId: string;
+  partyName: string;
+  partyKind: string | null;
+  gstin: string | null;
+  stateCode: string | null;
+  updatedAtIst: string;
+  updatedBy: string | null;
+}
+
+/** The tax of one invoice at one rate (`invoice_tax_lines`): the taxable value and the CGST, SGST and IGST saved with the invoice. */
+export interface InvoiceTaxLineRow {
+  voucherId: string;
+  invoiceNumber: string | null;
+  kind: string;
+  status: string;
+  date: string;
+  ratePercent: string;
+  taxable: string;
+  cgst: string;
+  sgst: string;
+  igst: string;
+}
+
 /** One trial balance: a financial year and its report (posted vouchers only). */
 export interface YearTrialBalance {
   yearLabel: string;
@@ -215,6 +292,12 @@ export interface ExportData {
   items: ItemRow[];
   movements: MovementRow[];
   adjustmentLines: AdjustmentLineRow[];
+  /** GST records (workstream H). Empty / `null` for a company that never recorded GST: the files then hold only their header. */
+  gstRegistration: GstRegistrationRow | null;
+  gstLedgers: GstLedgerRow[];
+  taxRates: TaxRateRow[];
+  partyTax: PartyTaxRow[];
+  invoiceTaxLines: InvoiceTaxLineRow[];
   members: MemberRow[];
   trialBalances: YearTrialBalance[];
   /** The audit trail in the existing audit CSV layout, header row first. Built chunk by chunk while reading. */

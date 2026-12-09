@@ -15,7 +15,16 @@ import { blockerText, signedRoundOff, type InvoiceTotals } from "./invoice-model
  *
  * The chip is a polite live region: its words change only when the state flips, never with every keystroke.
  */
-export function InvoiceTotalsBar({ totals, actions }: { totals: InvoiceTotals; actions?: ReactNode }) {
+export function InvoiceTotalsBar({
+  totals,
+  actions,
+  noun = "Invoice",
+}: {
+  totals: InvoiceTotals;
+  actions?: ReactNode;
+  /** What the totals belong to, for the group's name ("Invoice totals"); a quotation or order passes its own kind (Phase 3c). */
+  noun?: string;
+}) {
   const { preview } = totals;
   const ready = preview.blocker === null;
   const empty = totals.filledLines === 0;
@@ -25,7 +34,7 @@ export function InvoiceTotalsBar({ totals, actions }: { totals: InvoiceTotals; a
   return (
     <div className="bg-card space-y-2 rounded-lg border px-3 py-2.5 shadow-xs sm:px-4">
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5">
-        <div role="group" aria-label="Invoice totals" className="flex min-w-0 flex-wrap items-center gap-x-6 gap-y-2">
+        <div role="group" aria-label={`${noun} totals`} className="flex min-w-0 flex-wrap items-center gap-x-6 gap-y-2">
           <dl className="flex flex-wrap gap-x-6 gap-y-1">
             <Figure label="Subtotal" testId="invoice-subtotal" value={formatInr(preview.subtotal, { symbol: true })} />
             {totals.tax ? (

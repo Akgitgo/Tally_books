@@ -20,7 +20,7 @@ describe("buildBundle", () => {
     const { entries } = built();
     expect(entries.slice(0, 2).map((e) => e.name)).toEqual(["README.txt", "manifest.json"]);
     const csv = entries.slice(2);
-    expect(csv).toHaveLength(16);
+    expect(csv).toHaveLength(21); // sixteen books files and the five GST files
     for (const entry of csv) {
       expect(Array.from(entry.data.subarray(0, 3)), entry.name).toEqual([0xef, 0xbb, 0xbf]);
       expect(text(entry.data), entry.name).toMatch(/\r\n$/);
@@ -52,7 +52,7 @@ describe("buildBundle", () => {
     expect(manifest.files.find((f: { name: string }) => f.name === "manifest.json")).toBeUndefined(); // it cannot hold its own hash
   });
 
-  it("the manifest carries the sentence, both clocks, the company and the not-included list (GST data not included yet)", () => {
+  it("the manifest carries the sentence, both clocks, the company and a truthful not-included list (the GST records ARE included)", () => {
     const { entries } = built();
     const manifest = JSON.parse(text(entries[1]!.data));
     expect(manifest.statement).toBe(
@@ -64,8 +64,43 @@ describe("buildBundle", () => {
     expect(manifest.exported_at_utc).toBe("2026-12-09T09:02:07Z");
     expect(manifest.exported_at_ist).toBe("2026-12-09T14:32:07+05:30");
     expect(manifest.not_included).toEqual([...NOT_INCLUDED]);
-    expect(manifest.not_included[0]).toContain("GST data not included yet");
+    const notIncluded: string = manifest.not_included.join(" | ");
+    expect(notIncluded).not.toContain("GST data not included yet"); // the GST records are in the files now
+    expect(notIncluded).toMatch(/e-way bill/i); // what does not exist is said so, not hidden
+    expect(notIncluded).toMatch(/e-mail addresses/i);
+    expect(notIncluded).toMatch(/passwords, sign-in and account data/i);
     expect(JSON.stringify(manifest)).not.toMatch(/app_version|commit/); // not available yet, so omitted rather than invented
+  });
+
+  it("lists the five GST files with their row counts, and every one of them is a valid CSV with a byte-order mark", () => {
+    const { entries, files } = built();
+    const rows = (name: string): number | null => files.find((f) => f.name === name)?.rows ?? null;
+    expect(rows("gst_registration.csv")).toBe(1);
+    expect(rows("gst_ledgers.csv")).toBe(6);
+    expect(rows("tax_rates.csv")).toBe(3);
+    expect(rows("party_tax_details.csv")).toBe(1);
+    expect(rows("invoice_tax_lines.csv")).toBe(1);
+    for (const name of ["gst_registration.csv", "gst_ledgers.csv", "tax_rates.csv", "party_tax_details.csv"]) {
+      const entry = entries.find((e) => e.name === name)!;
+      expect(Array.from(entry.data.subarray(0, 3)), name).toEqual([0xef, 0xbb, 0xbf]);
+    }
+    const lines = text(entries.find((e) => e.name === "invoice_lines.csv")!.data);
+    expect(lines).toContain(",0101,"); // an HSN/SAC code that starts with 0 is kept as typed
+  });
+
+  it("a company with no GST records still gets the five GST files (header only) and the same manifest", () => {
+    const none = sampleData({ gstRegistration: null, gstLedgers: [], taxRates: [], partyTax: [], invoiceTaxLines: [] });
+    const result = buildBundle(none, MOMENT);
+    if (result.kind !== "ok") throw new Error("expected a bundle");
+    const rowsOf = (name: string): number | null => result.bundle.files.find((f) => f.name === name)?.rows ?? null;
+    for (const name of [
+      "gst_registration.csv",
+      "gst_ledgers.csv",
+      "tax_rates.csv",
+      "party_tax_details.csv",
+      "invoice_tax_lines.csv",
+    ])
+      expect(rowsOf(name), name).toBe(0);
   });
 
   it("is deterministic: the same books and moment give byte-identical files", () => {

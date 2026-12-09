@@ -19,11 +19,17 @@ const UNAUDITED: Record<string, string> = {
   stock_positions: "running quantity and value: derived from the audited stock_movements",
   stock_sequences:
     "the posting-order counter: every number it hands out is recorded on the audited stock_movements row",
+  // Phase 3c: the quotation/order number counter; every number it hands out is recorded on the audited business_documents row.
+  business_document_sequences:
+    "a derived counter: every number it hands out is recorded in the audited business_documents UPDATE that issues the document",
 };
 
 /** Business tables that must stay captured whatever else is added (a lower bound, not the whole catalogue). */
 const MUST_BE_AUDITED = [
   "account_groups",
+  "business_document_lines",
+  "business_document_tax_lines",
+  "business_documents",
   "companies",
   "company_policies",
   "financial_years",

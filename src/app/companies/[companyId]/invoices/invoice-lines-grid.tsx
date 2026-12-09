@@ -27,6 +27,9 @@ import {
 const ROW_COLUMNS = "@2xl:grid-cols-[2.25rem_minmax(0,2.2fr)_6rem_7.5rem_minmax(0,1.6fr)_8rem_2.75rem]";
 /** The same with the tax column (GST, Phase 4): a rate picker and an HSN/SAC field between the rate and the ledger. */
 const ROW_COLUMNS_GST = "@2xl:grid-cols-[2.25rem_minmax(0,2fr)_5.5rem_7rem_9.5rem_minmax(0,1.5fr)_7.5rem_2.75rem]";
+/** A business document (quotation, order) has no ledger: the same two layouts without the ledger column. */
+const ROW_COLUMNS_DOCUMENT = "@2xl:grid-cols-[2.25rem_minmax(0,2.8fr)_6rem_7.5rem_8rem_2.75rem]";
+const ROW_COLUMNS_DOCUMENT_GST = "@2xl:grid-cols-[2.25rem_minmax(0,2.4fr)_5.5rem_7rem_9.5rem_7.5rem_2.75rem]";
 const CELL = "min-w-0 @2xl:border-l";
 
 /**
@@ -47,6 +50,7 @@ export function InvoiceLinesGrid({
   negativeStockAllowed,
   showGst,
   taxRates,
+  documentMode = false,
   amounts,
   showErrors,
   canRemove,
@@ -75,6 +79,11 @@ export function InvoiceLinesGrid({
   showGst: boolean;
   /** The active tax rates for the picker. */
   taxRates: readonly TaxRateChoice[];
+  /**
+   * Quotations, sales orders and purchase orders (Phase 3c) reuse this grid: their lines have no ledger (nothing is posted)
+   * and no stock hint (nothing is checked), so the ledger column, the ledger picker and the on-hand note are left out.
+   */
+  documentMode?: boolean;
   /** The exact amount of each started row by its key (`null` = none yet or a problem). */
   amounts: ReadonlyMap<string, Money | null>;
   /** After a failed save, rows with something missing are marked as invalid. */
@@ -91,12 +100,18 @@ export function InvoiceLinesGrid({
   onItemPicked: (key: string) => void;
 }) {
   const showItems = items.length > 0 || lines.some((l) => (l.itemId ?? "") !== "");
-  const columns = showGst ? ROW_COLUMNS_GST : ROW_COLUMNS;
+  const columns = documentMode
+    ? showGst
+      ? ROW_COLUMNS_DOCUMENT_GST
+      : ROW_COLUMNS_DOCUMENT
+    : showGst
+      ? ROW_COLUMNS_GST
+      : ROW_COLUMNS;
   const itemChoices = items.map((i) => ({
     id: i.id,
     name: i.name,
     code: i.code,
-    path: kind === "sales" ? `${i.unit}, ${showQuantity(i.onHand)} on hand` : i.unit,
+    path: kind === "sales" && !documentMode ? `${i.unit}, ${showQuantity(i.onHand)} on hand` : i.unit,
   }));
   return (
     <div className="@container">
@@ -112,7 +127,7 @@ export function InvoiceLinesGrid({
         <span className="px-2.5 text-right">Quantity</span>
         <span className="px-2.5 text-right">Rate (₹)</span>
         {showGst ? <span className="px-2.5">Tax rate, HSN/SAC</span> : null}
-        <span className="px-2.5">Ledger</span>
+        {documentMode ? null : <span className="px-2.5">Ledger</span>}
         <span className="px-2.5 text-right">Amount (₹)</span>
         <span />
       </div>
@@ -120,7 +135,7 @@ export function InvoiceLinesGrid({
         {lines.map((line, index) => {
           const n = index + 1;
           const base = `${idPrefix}-${line.key}`;
-          const issues = rowIssues(line, showErrors, kind);
+          const issues = rowIssues(line, showErrors, kind, !documentMode);
           const issueId = `${base}-issues`;
           const has = (field: RowIssue["field"]) => issues.some((i) => i.field === field);
           const describedFor = (...fields: RowIssue["field"][]) =>
@@ -170,7 +185,7 @@ export function InvoiceLinesGrid({
                       onSelect={(itemId) => onItem(line.key, itemId)}
                       onPicked={() => onItemPicked(line.key)}
                     />
-                    {itemSet && item && kind === "sales" ? (
+                    {itemSet && item && kind === "sales" && !documentMode ? (
                       <p
                         className="text-muted-foreground px-1 pt-1 text-xs @2xl:px-2.5 @2xl:pt-0"
                         data-testid={`line-on-hand-${n}`}
@@ -238,34 +253,36 @@ export function InvoiceLinesGrid({
                 />
               ) : null}
 
-              <div className={cn(CELL, "order-6 col-span-2 @2xl:order-none @2xl:col-span-1")}>
-                <label htmlFor={`${base}-ledger`} className="sr-only">
-                  Ledger for line {n}
-                </label>
-                {noLedger ? (
-                  <p
-                    className="text-muted-foreground flex h-9 items-center px-1 text-[13px] @2xl:px-2.5"
-                    data-testid={`line-inventory-${n}`}
-                  >
-                    Inventory (set automatically)
-                  </p>
-                ) : (
-                  <LedgerPicker
-                    // A ledger the FORM filled in (a later blank line inherits the one just picked) bumps `ledgerSync`, which
-                    // remounts the picker so it shows the new name; a ledger the person picks never changes the key.
-                    key={line.ledgerSync ?? 0}
-                    id={`${base}-ledger`}
-                    options={ledgers}
-                    value={line.ledgerId}
-                    fallbackLabel={line.ledgerLabel}
-                    invalid={has("ledger")}
-                    describedBy={describedFor("ledger")}
-                    dataLine={line.key}
-                    onSelect={(ledgerId) => onLedger(line.key, ledgerId)}
-                    onPicked={() => onPicked(line.key)}
-                  />
-                )}
-              </div>
+              {documentMode ? null : (
+                <div className={cn(CELL, "order-6 col-span-2 @2xl:order-none @2xl:col-span-1")}>
+                  <label htmlFor={`${base}-ledger`} className="sr-only">
+                    Ledger for line {n}
+                  </label>
+                  {noLedger ? (
+                    <p
+                      className="text-muted-foreground flex h-9 items-center px-1 text-[13px] @2xl:px-2.5"
+                      data-testid={`line-inventory-${n}`}
+                    >
+                      Inventory (set automatically)
+                    </p>
+                  ) : (
+                    <LedgerPicker
+                      // A ledger the FORM filled in (a later blank line inherits the one just picked) bumps `ledgerSync`, which
+                      // remounts the picker so it shows the new name; a ledger the person picks never changes the key.
+                      key={line.ledgerSync ?? 0}
+                      id={`${base}-ledger`}
+                      options={ledgers}
+                      value={line.ledgerId}
+                      fallbackLabel={line.ledgerLabel}
+                      invalid={has("ledger")}
+                      describedBy={describedFor("ledger")}
+                      dataLine={line.key}
+                      onSelect={(ledgerId) => onLedger(line.key, ledgerId)}
+                      onPicked={() => onPicked(line.key)}
+                    />
+                  )}
+                </div>
+              )}
 
               <div
                 className={cn(

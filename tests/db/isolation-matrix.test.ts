@@ -62,6 +62,40 @@ async function seedItem(s: Scenario, co: string, name: string): Promise<string> 
   ).rows[0].id as string;
 }
 
+/** One draft quotation (header; optionally a line and a tax line) of a company, written as the superuser (Phase 3c). */
+async function seedDocument(s: Scenario, co: string, label: string, withChildren: boolean): Promise<string> {
+  const g = (
+    await s.c.query("INSERT INTO app.account_groups (company_id, name, nature) VALUES ($1,$2,'asset') RETURNING id", [
+      co,
+      `${label} group`,
+    ])
+  ).rows[0].id as string;
+  const l = (
+    await s.c.query(
+      "INSERT INTO app.ledgers (company_id, group_id, name, party_kind) VALUES ($1,$2,$3,'customer') RETURNING id",
+      [co, g, `${label} customer`],
+    )
+  ).rows[0].id as string;
+  const d = (
+    await s.c.query(
+      `INSERT INTO app.business_documents (company_id, kind, document_date, party_ledger_id, subtotal, round_off, total)
+       VALUES ($1,'quotation','2026-06-09',$2,100.00,0.00,100.00) RETURNING id`,
+      [co, l],
+    )
+  ).rows[0].id as string;
+  if (withChildren) {
+    await s.c.query(
+      "INSERT INTO app.business_document_lines (document_id, line_no, company_id, description, quantity, rate, amount) VALUES ($1,1,$2,'Matrix quoted goods',2,50.00,100.00)",
+      [d, co],
+    );
+    await s.c.query(
+      "INSERT INTO app.business_document_tax_lines (document_id, rate_percent, company_id, taxable, cgst, sgst, igst) VALUES ($1,18,$2,100.00,9.00,9.00,0.00)",
+      [d, co],
+    );
+  }
+  return d;
+}
+
 /** A purchase-type voucher with one stock movement of one item, for the stock tables. */
 async function seedMovement(
   s: Scenario,
@@ -404,6 +438,48 @@ const TENANT_TABLES: Record<string, Entry> = {
       await s.c.query(
         "INSERT INTO app.invoice_tax_lines (voucher_id, rate_percent, company_id, taxable, cgst, sgst, igst) VALUES ($1,18,$2,100.00,9.00,9.00,0.00)",
         [v, co],
+      );
+    },
+  },
+  business_documents: {
+    col: "company_id",
+    userScopedRows: 0,
+    seed: async (s, co) => {
+      await s.admin();
+      await seedDocument(s, co, "Matrix document", false);
+    },
+  },
+  business_document_lines: {
+    col: "company_id",
+    userScopedRows: 0,
+    seed: async (s, co) => {
+      await s.admin();
+      await seedDocument(s, co, "Matrix document line", true);
+    },
+  },
+  business_document_tax_lines: {
+    col: "company_id",
+    userScopedRows: 0,
+    seed: async (s, co) => {
+      await s.admin();
+      await seedDocument(s, co, "Matrix document tax", true);
+    },
+  },
+  business_document_sequences: {
+    col: "company_id",
+    userScopedRows: 0,
+    noRead: true, // internal: the quotation/order number counter
+    seed: async (s, co) => {
+      await s.admin();
+      const fy = (
+        await s.c.query(
+          "INSERT INTO app.financial_years (company_id, label, start_date, end_date) VALUES ($1,'bd','2025-04-01','2026-03-31') RETURNING id",
+          [co],
+        )
+      ).rows[0].id as string;
+      await s.c.query(
+        "INSERT INTO app.business_document_sequences (company_id, fy_id, kind, last_number) VALUES ($1,$2,'quotation',1)",
+        [co, fy],
       );
     },
   },

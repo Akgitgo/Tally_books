@@ -19,6 +19,7 @@ export function InvoiceTaxSummary({
   place,
   rounding,
   ledgersMissing,
+  noun = "invoice or bill",
 }: {
   companyId: string;
   /** The tax of the lines that carry a rate; `null` = no line has a rate (nothing to show). */
@@ -29,12 +30,14 @@ export function InvoiceTaxSummary({
   rounding: TaxRounding;
   /** The six GST ledgers are not chosen yet: a taxed document is refused until they are. */
   ledgersMissing: boolean;
+  /** What the document is called in the empty note ("a plain invoice or bill without GST"); a quotation or order passes its own (Phase 3c). */
+  noun?: string;
 }) {
   if (!tax) {
     return (
       <p className="text-muted-foreground px-3 pb-2 text-xs sm:px-4" data-testid="tax-summary-empty">
-        No line has a tax rate, so this document is a plain invoice or bill without GST. Pick a rate on a line to charge
-        tax. Place of supply: {gstStateLabel(place)}.
+        No line has a tax rate, so this document is a plain {noun} without GST. Pick a rate on a line to charge tax.
+        Place of supply: {gstStateLabel(place)}.
       </p>
     );
   }

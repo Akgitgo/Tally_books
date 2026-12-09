@@ -24,7 +24,10 @@ const SEGMENT_LABELS: Readonly<Record<string, string>> = {
   parties: "Parties",
   print: "Print",
   "profit-loss": "Profit and Loss",
+  "purchase-orders": "Purchase orders",
+  quotations: "Quotations",
   reports: "Reports",
+  "sales-orders": "Sales orders",
   roles: "Roles",
   settings: "Settings",
   stock: "Stock",
@@ -37,6 +40,9 @@ function labelFor(segment: string, previous: string | undefined): string {
   if (segment === "new" && previous === "vouchers") return "New voucher";
   if (segment === "new" && previous === "invoices") return "New invoice or bill";
   if (segment === "new" && previous === "adjustments") return "New stock adjustment";
+  if (segment === "new" && previous === "quotations") return "New quotation";
+  if (segment === "new" && previous === "sales-orders") return "New sales order";
+  if (segment === "new" && previous === "purchase-orders") return "New purchase order";
   if (segment === "gst" && previous === "reports") return "GST working paper";
   if (segment === "settings" && previous === "invoices") return "Invoice settings";
   if (segment === "settings" && previous === "stock") return "Stock settings";

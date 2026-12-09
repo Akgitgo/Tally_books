@@ -14,7 +14,7 @@ export const MANIFEST_FORMAT_VERSION = 1;
 
 /** What the bundle does not hold. Shown in the manifest, the README and on the export page. */
 export const NOT_INCLUDED: readonly string[] = [
-  "GST data not included yet (GST records are not part of this export).",
+  "E-invoice (IRN, QR code) and e-way bill data, GST returns and anything filed on the GST portal: the application creates none of these, so there is nothing to copy. The GST records the application does hold are in the files.",
   "Attachments and documents (the application holds none).",
   "Passwords, sign-in and account data, e-mail addresses and user ids.",
   "The before and after values of each audited change (audit_log.csv has the layout of the audit page: when, who, what, amount).",
@@ -22,7 +22,7 @@ export const NOT_INCLUDED: readonly string[] = [
   "Settings that only shape future entries: voucher number prefixes and counters, the Round Off ledger and the stock ledger choices (their effects are in the vouchers).",
   "Internal working tables of stock (the FIFO layers and counters): the stock movements are the record.",
   "Invitations, sessions and every other company's data.",
-  "Reports other than the trial balance (profit and loss, balance sheet and ledger statements can be produced again from the vouchers).",
+  "Reports other than the trial balance (profit and loss, balance sheet, ledger statements and the GST working paper can be produced again from the vouchers and the GST records).",
 ];
 
 /** How to read the files, in the manifest and the README. */
@@ -33,6 +33,7 @@ export const READING_NOTES: readonly string[] = [
   "Draft and discarded vouchers are included and marked by the Status column. The trial balance files count posted vouchers only.",
   "A posted voucher is never edited: a correction is a reversal voucher and a replacement voucher, both listed (see the reversal and replacement columns of vouchers.csv).",
   "Id columns are internal references that join the files (for example the Voucher id of voucher_lines.csv is the Id of vouchers.csv). They are not account or user ids.",
+  "GST: a tax rate is a percentage with three decimals (18.000). The tax of each invoice is in invoice_tax_lines.csv, one row per invoice and rate with CGST, SGST and IGST in columns; the tax of a single line is in invoice_lines.csv only for invoices saved under the 'Round each tax line' option. GSTINs, state codes and HSN/SAC codes are text: a spreadsheet may drop a leading zero when it opens the file, the file itself keeps it. The GST working rules in the application have not been verified by a Chartered Accountant.",
 ];
 
 export interface ManifestFile {

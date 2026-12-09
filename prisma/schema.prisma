@@ -52,6 +52,7 @@ model Company {
   stockSequence        StockSequence?
   gstRegistration      GstRegistration?
   taxRates             TaxRate[]
+  businessDocuments    BusinessDocument[]
 
   @@map("companies")
   @@schema("app")
@@ -122,23 +123,25 @@ model AuditLog {
 
 /// States open | locked only (Q-005 owns `closed`). Overlap is excluded by a GiST constraint (INV-08, D-042).
 model FinancialYear {
-  id                  String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  companyId           String            @map("company_id") @db.Uuid
-  label               String
-  startDate           DateTime          @map("start_date") @db.Date
-  endDate             DateTime          @map("end_date") @db.Date
+  id                        String                     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId                 String                     @map("company_id") @db.Uuid
+  label                     String
+  startDate                 DateTime                   @map("start_date") @db.Date
+  endDate                   DateTime                   @map("end_date") @db.Date
   /// open | locked (CHECK financial_years_status_valid)
-  status              String            @default("open")
-  statusReason        String?           @map("status_reason")
-  statusChangedAt     DateTime?         @map("status_changed_at") @db.Timestamptz(6)
-  statusChangedBy     String?           @map("status_changed_by") @db.Uuid
+  status                    String                     @default("open")
+  statusReason              String?                    @map("status_reason")
+  statusChangedAt           DateTime?                  @map("status_changed_at") @db.Timestamptz(6)
+  statusChangedBy           String?                    @map("status_changed_by") @db.Uuid
   /// The date the audit report of this (locked) year was issued: the start of the retention period (D-063). Set only by app.set_audit_report_date.
-  auditReportIssuedOn DateTime?         @map("audit_report_issued_on") @db.Date
-  createdAt           DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
-  createdBy           String?           @map("created_by") @db.Uuid
-  company             Company           @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  vouchers            Voucher[]
-  voucherSequences    VoucherSequence[]
+  auditReportIssuedOn       DateTime?                  @map("audit_report_issued_on") @db.Date
+  createdAt                 DateTime                   @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdBy                 String?                    @map("created_by") @db.Uuid
+  company                   Company                    @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  vouchers                  Voucher[]
+  voucherSequences          VoucherSequence[]
+  businessDocuments         BusinessDocument[]
+  businessDocumentSequences BusinessDocumentSequence[]
 
   @@unique([companyId, id])
   @@unique([companyId, label])
@@ -172,33 +175,34 @@ model AccountGroup {
 
 /// A ledger sits in exactly one group. NO amount of any kind (opening balances are Q-017). Never deleted.
 model Ledger {
-  id               String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  companyId        String           @map("company_id") @db.Uuid
-  groupId          String           @map("group_id") @db.Uuid
-  name             String
-  code             String?
-  description      String?
+  id                       String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId                String             @map("company_id") @db.Uuid
+  groupId                  String             @map("group_id") @db.Uuid
+  name                     String
+  code                     String?
+  description              String?
   /// customer | supplier | null: a friendly view over ledgers (D-054); changes no accounting
-  partyKind        String?          @map("party_kind")
-  isActive         Boolean          @default(true) @map("is_active")
-  createdAt        DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
-  createdBy        String?          @map("created_by") @db.Uuid
-  company          Company          @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  group            AccountGroup     @relation(fields: [companyId, groupId], references: [companyId, id], onDelete: Restrict, map: "ledgers_group_fkey")
-  voucherLines     VoucherLine[]
-  invoicesAsParty  Invoice[]        @relation("InvoiceParty")
-  invoiceLines     InvoiceLine[]
-  roundOffSettings InvoiceSetting[]
-  inventoryOf      StockSetting[]   @relation("StockInventoryLedger")
-  cogsOf           StockSetting[]   @relation("StockCogsLedger")
-  adjustmentOf     StockSetting[]   @relation("StockAdjustmentLedger")
-  gstOutputCgstOf  GstSetting[]     @relation("GstOutputCgstLedger")
-  gstOutputSgstOf  GstSetting[]     @relation("GstOutputSgstLedger")
-  gstOutputIgstOf  GstSetting[]     @relation("GstOutputIgstLedger")
-  gstInputCgstOf   GstSetting[]     @relation("GstInputCgstLedger")
-  gstInputSgstOf   GstSetting[]     @relation("GstInputSgstLedger")
-  gstInputIgstOf   GstSetting[]     @relation("GstInputIgstLedger")
-  partyTaxDetails  PartyTaxDetail[]
+  partyKind                String?            @map("party_kind")
+  isActive                 Boolean            @default(true) @map("is_active")
+  createdAt                DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdBy                String?            @map("created_by") @db.Uuid
+  company                  Company            @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  group                    AccountGroup       @relation(fields: [companyId, groupId], references: [companyId, id], onDelete: Restrict, map: "ledgers_group_fkey")
+  voucherLines             VoucherLine[]
+  invoicesAsParty          Invoice[]          @relation("InvoiceParty")
+  invoiceLines             InvoiceLine[]
+  roundOffSettings         InvoiceSetting[]
+  inventoryOf              StockSetting[]     @relation("StockInventoryLedger")
+  cogsOf                   StockSetting[]     @relation("StockCogsLedger")
+  adjustmentOf             StockSetting[]     @relation("StockAdjustmentLedger")
+  gstOutputCgstOf          GstSetting[]       @relation("GstOutputCgstLedger")
+  gstOutputSgstOf          GstSetting[]       @relation("GstOutputSgstLedger")
+  gstOutputIgstOf          GstSetting[]       @relation("GstOutputIgstLedger")
+  gstInputCgstOf           GstSetting[]       @relation("GstInputCgstLedger")
+  gstInputSgstOf           GstSetting[]       @relation("GstInputSgstLedger")
+  gstInputIgstOf           GstSetting[]       @relation("GstInputIgstLedger")
+  partyTaxDetails          PartyTaxDetail[]
+  businessDocumentsAsParty BusinessDocument[] @relation("BusinessDocumentParty")
 
   @@unique([companyId, id])
   @@index([companyId, groupId], map: "ledgers_company_group_idx")
@@ -242,6 +246,7 @@ model Voucher {
   invoice              Invoice?
   stockMovements       StockMovement[]
   stockAdjustmentLines StockAdjustmentLine[]
+  convertedFrom        BusinessDocument[]    @relation("BusinessDocumentConverted")
 
   @@unique([companyId, id])
   @@index([companyId, status, voucherDate(sort: Desc), id], map: "vouchers_company_status_date_idx")
@@ -424,29 +429,30 @@ model InvoiceSetting {
 /// code are unique per company, case-insensitively (expression indexes, not modelled here). Written only by app.create_item,
 /// app.update_item and app.set_item_active. The unit never changes once the item has stock history (trigger items_guard).
 model Item {
-  id                   String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  companyId            String                @map("company_id") @db.Uuid
-  name                 String
-  code                 String?
-  unit                 String
-  isActive             Boolean               @default(true) @map("is_active")
+  id                    String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId             String                 @map("company_id") @db.Uuid
+  name                  String
+  code                  String?
+  unit                  String
+  isActive              Boolean                @default(true) @map("is_active")
   /// Optional default rates (app.money_amount); only suggestions on a new invoice line.
-  saleRate             Decimal?              @map("sale_rate") @db.Decimal
-  purchaseRate         Decimal?              @map("purchase_rate") @db.Decimal
+  saleRate              Decimal?               @map("sale_rate") @db.Decimal
+  purchaseRate          Decimal?               @map("purchase_rate") @db.Decimal
   /// GST (Phase 4, D-065): the item's HSN/SAC code (4, 6 or 8 digits) and its default tax rate; both only suggestions on an invoice line.
-  hsnSac               String?               @map("hsn_sac")
-  defaultTaxRateId     String?               @map("default_tax_rate_id") @db.Uuid
-  createdAt            DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
-  createdBy            String?               @map("created_by") @db.Uuid
-  updatedAt            DateTime              @default(now()) @map("updated_at") @db.Timestamptz(6)
-  updatedBy            String?               @map("updated_by") @db.Uuid
-  company              Company               @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  invoiceLines         InvoiceLine[]
-  positions            StockPosition[]
-  movements            StockMovement[]
-  layers               StockLayer[]
-  stockAdjustmentLines StockAdjustmentLine[]
-  defaultTaxRate       TaxRate?              @relation("ItemDefaultTaxRate", fields: [companyId, defaultTaxRateId], references: [companyId, id], onDelete: Restrict, map: "items_default_tax_rate_fkey")
+  hsnSac                String?                @map("hsn_sac")
+  defaultTaxRateId      String?                @map("default_tax_rate_id") @db.Uuid
+  createdAt             DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdBy             String?                @map("created_by") @db.Uuid
+  updatedAt             DateTime               @default(now()) @map("updated_at") @db.Timestamptz(6)
+  updatedBy             String?                @map("updated_by") @db.Uuid
+  company               Company                @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  invoiceLines          InvoiceLine[]
+  businessDocumentLines BusinessDocumentLine[]
+  positions             StockPosition[]
+  movements             StockMovement[]
+  layers                StockLayer[]
+  stockAdjustmentLines  StockAdjustmentLine[]
+  defaultTaxRate        TaxRate?               @relation("ItemDefaultTaxRate", fields: [companyId, defaultTaxRateId], references: [companyId, id], onDelete: Restrict, map: "items_default_tax_rate_fkey")
 
   @@unique([companyId, id])
   @@map("items")
@@ -610,19 +616,20 @@ model GstSetting {
 /// (only the name and the active flag do); never deleted, only deactivated. Name unique per company ignoring capitals
 /// (expression index, not modelled here); the percentage is unique per company.
 model TaxRate {
-  id           String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  companyId    String        @map("company_id") @db.Uuid
-  name         String
+  id                    String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId             String                 @map("company_id") @db.Uuid
+  name                  String
   /// 0 to 100 with at most three decimals (CHECK tax_rates_rate_valid)
-  ratePercent  Decimal       @map("rate_percent") @db.Decimal(6, 3)
-  isActive     Boolean       @default(true) @map("is_active")
-  createdAt    DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
-  createdBy    String?       @map("created_by") @db.Uuid
-  updatedAt    DateTime      @default(now()) @map("updated_at") @db.Timestamptz(6)
-  updatedBy    String?       @map("updated_by") @db.Uuid
-  company      Company       @relation(fields: [companyId], references: [id], onDelete: Restrict, map: "tax_rates_company_fkey")
-  invoiceLines InvoiceLine[]
-  items        Item[]        @relation("ItemDefaultTaxRate")
+  ratePercent           Decimal                @map("rate_percent") @db.Decimal(6, 3)
+  isActive              Boolean                @default(true) @map("is_active")
+  createdAt             DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdBy             String?                @map("created_by") @db.Uuid
+  updatedAt             DateTime               @default(now()) @map("updated_at") @db.Timestamptz(6)
+  updatedBy             String?                @map("updated_by") @db.Uuid
+  company               Company                @relation(fields: [companyId], references: [id], onDelete: Restrict, map: "tax_rates_company_fkey")
+  invoiceLines          InvoiceLine[]
+  businessDocumentLines BusinessDocumentLine[]
+  items                 Item[]                 @relation("ItemDefaultTaxRate")
 
   @@unique([companyId, id])
   @@unique([companyId, ratePercent], map: "tax_rates_company_rate_key")
@@ -660,6 +667,123 @@ model InvoiceTaxLine {
 
   @@id([voucherId, ratePercent])
   @@map("invoice_tax_lines")
+  @@schema("app")
+}
+
+/// A quotation, sales order or purchase order (Phase 3c): a BUSINESS DOCUMENT, never an accounting entry. It does not post, does not
+/// change stock and appears in no report. Written only by the app.*_business_document functions (vouchers.create); content can
+/// change only while `draft` (trigger business_documents_guard); the number (QT-, SO-, PO-) is given when it is issued, from its own
+/// counter. Amounts are shown only: the same exact arithmetic and CA-12 whole-rupee total as an invoice, no Round Off ledger.
+model BusinessDocument {
+  id                 String                    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId          String                    @map("company_id") @db.Uuid
+  /// quotation | sales_order | purchase_order (CHECK business_documents_kind_valid)
+  kind               String
+  /// draft | issued | accepted | rejected | expired | confirmed | cancelled | converted | superseded | discarded
+  status             String                    @default("draft")
+  fyId               String?                   @map("fy_id") @db.Uuid
+  number             String?
+  documentDate       DateTime                  @map("document_date") @db.Date
+  /// a quotation only
+  validUntil         DateTime?                 @map("valid_until") @db.Date
+  /// an order only
+  deliveryDate       DateTime?                 @map("delivery_date") @db.Date
+  partyLedgerId      String                    @map("party_ledger_id") @db.Uuid
+  notes              String?
+  subtotal           Decimal                   @db.Decimal
+  taxTotal           Decimal                   @default(0) @map("tax_total") @db.Decimal
+  roundOff           Decimal                   @map("round_off") @db.Decimal
+  total              Decimal                   @db.Decimal
+  gstTaxed           Boolean                   @default(false) @map("gst_taxed")
+  placeOfSupply      String?                   @map("place_of_supply")
+  companyGstin       String?                   @map("company_gstin")
+  companyState       String?                   @map("company_state")
+  partyGstin         String?                   @map("party_gstin")
+  partyState         String?                   @map("party_state")
+  taxRounding        String?                   @map("tax_rounding")
+  /// The earlier document this draft revises (the earlier one becomes superseded when this is issued).
+  revisesId          String?                   @map("revises_id") @db.Uuid
+  /// The draft invoice or bill created from this document (set exactly while status is converted).
+  convertedVoucherId String?                   @map("converted_voucher_id") @db.Uuid
+  statusReason       String?                   @map("status_reason")
+  statusChangedAt    DateTime?                 @map("status_changed_at") @db.Timestamptz(6)
+  statusChangedBy    String?                   @map("status_changed_by") @db.Uuid
+  idempotencyKey     String?                   @map("idempotency_key")
+  createdAt          DateTime                  @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdBy          String?                   @map("created_by") @db.Uuid
+  issuedAt           DateTime?                 @map("issued_at") @db.Timestamptz(6)
+  issuedBy           String?                   @map("issued_by") @db.Uuid
+  discardedAt        DateTime?                 @map("discarded_at") @db.Timestamptz(6)
+  discardedBy        String?                   @map("discarded_by") @db.Uuid
+  company            Company                   @relation(fields: [companyId], references: [id], onDelete: Restrict, map: "business_documents_company_fkey")
+  financialYear      FinancialYear?            @relation(fields: [companyId, fyId], references: [companyId, id], onDelete: Restrict, map: "business_documents_fy_fkey")
+  party              Ledger                    @relation("BusinessDocumentParty", fields: [companyId, partyLedgerId], references: [companyId, id], onDelete: Restrict, map: "business_documents_party_fkey")
+  revises            BusinessDocument?         @relation("BusinessDocumentRevision", fields: [companyId, revisesId], references: [companyId, id], onDelete: Restrict, map: "business_documents_revises_fkey")
+  revisions          BusinessDocument[]        @relation("BusinessDocumentRevision")
+  convertedVoucher   Voucher?                  @relation("BusinessDocumentConverted", fields: [companyId, convertedVoucherId], references: [companyId, id], onDelete: Restrict, map: "business_documents_converted_fkey")
+  lines              BusinessDocumentLine[]
+  taxLines           BusinessDocumentTaxLine[]
+
+  @@unique([companyId, id])
+  @@index([companyId, kind, documentDate(sort: Desc), id], map: "business_documents_company_kind_idx")
+  @@index([companyId, partyLedgerId], map: "business_documents_company_party_idx")
+  @@map("business_documents")
+  @@schema("app")
+}
+
+/// One line of a business document: amount = quantity x rate EXACTLY (CHECK business_document_lines_amount_exact). No ledger: a
+/// document posts nothing.
+model BusinessDocumentLine {
+  documentId     String           @map("document_id") @db.Uuid
+  lineNo         Int              @map("line_no")
+  companyId      String           @map("company_id") @db.Uuid
+  description    String
+  itemId         String?          @map("item_id") @db.Uuid
+  quantity       Decimal          @db.Decimal(15, 3)
+  rate           Decimal          @db.Decimal
+  amount         Decimal          @db.Decimal
+  taxRateId      String?          @map("tax_rate_id") @db.Uuid
+  taxRatePercent Decimal?         @map("tax_rate_percent") @db.Decimal(6, 3)
+  hsnSac         String?          @map("hsn_sac")
+  cgst           Decimal?         @db.Decimal
+  sgst           Decimal?         @db.Decimal
+  igst           Decimal?         @db.Decimal
+  document       BusinessDocument @relation(fields: [companyId, documentId], references: [companyId, id], onDelete: Restrict, map: "business_document_lines_document_fkey")
+  item           Item?            @relation(fields: [companyId, itemId], references: [companyId, id], onDelete: Restrict, map: "business_document_lines_item_fkey")
+  taxRate        TaxRate?         @relation(fields: [companyId, taxRateId], references: [companyId, id], onDelete: Restrict, map: "business_document_lines_tax_rate_fkey")
+
+  @@id([documentId, lineNo])
+  @@map("business_document_lines")
+  @@schema("app")
+}
+
+/// The tax of one business document per rate, worked out under the company's tax_rounding option when it was saved.
+model BusinessDocumentTaxLine {
+  documentId  String           @map("document_id") @db.Uuid
+  ratePercent Decimal          @map("rate_percent") @db.Decimal(6, 3)
+  companyId   String           @map("company_id") @db.Uuid
+  taxable     Decimal          @db.Decimal
+  cgst        Decimal          @db.Decimal
+  sgst        Decimal          @db.Decimal
+  igst        Decimal          @db.Decimal
+  document    BusinessDocument @relation(fields: [companyId, documentId], references: [companyId, id], onDelete: Restrict, map: "business_document_tax_lines_document_fkey")
+
+  @@id([documentId, ratePercent])
+  @@map("business_document_tax_lines")
+  @@schema("app")
+}
+
+/// The number counter per company, financial year and kind (internal; definer-only). Its own table: it never touches a voucher
+/// number, and it can only go up by one (trigger business_document_sequences_monotonic), so a number is never reused.
+model BusinessDocumentSequence {
+  companyId     String        @map("company_id") @db.Uuid
+  fyId          String        @map("fy_id") @db.Uuid
+  kind          String
+  lastNumber    BigInt        @map("last_number")
+  financialYear FinancialYear @relation(fields: [companyId, fyId], references: [companyId, id], onDelete: Restrict, map: "business_document_sequences_fy_fkey")
+
+  @@id([companyId, fyId, kind])
+  @@map("business_document_sequences")
   @@schema("app")
 }
 

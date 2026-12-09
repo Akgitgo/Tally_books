@@ -1,6 +1,21 @@
 import { describe, expect, it } from "vitest";
 import { toCsv } from "@/lib/csv";
-import { buildExportFiles, memberRows, partyRows, personName, voucherLineRows, voucherRows } from "./files";
+import {
+  buildExportFiles,
+  gstLedgerRows,
+  gstRegistrationRows,
+  invoiceLineRows,
+  invoiceRows,
+  invoiceTaxLineRows,
+  itemRows,
+  memberRows,
+  partyRows,
+  partyTaxRows,
+  personName,
+  taxRateRows,
+  voucherLineRows,
+  voucherRows,
+} from "./files";
 import { sampleData } from "./sample.fixture";
 
 const csvOf = (rows: Parameters<typeof toCsv>[0]): string => toCsv(rows);
@@ -41,9 +56,14 @@ describe("the files", () => {
       "voucher_lines.csv",
       "invoices.csv",
       "invoice_lines.csv",
+      "invoice_tax_lines.csv",
       "items.csv",
       "stock_movements.csv",
       "stock_adjustment_lines.csv",
+      "gst_registration.csv",
+      "gst_ledgers.csv",
+      "tax_rates.csv",
+      "party_tax_details.csv",
       "trial_balance_2026-27.csv",
       "audit_log.csv",
       "members.csv",
@@ -84,7 +104,12 @@ describe("the files", () => {
 
   it("writes amounts as plain numbers exactly as given (negative and two decimals) and quantities with three", () => {
     const text = csvOf(buildExportFiles(sampleData()).find((f) => f.name === "invoices.csv")!.rows);
-    expect(text).toContain(",1000.40,-0.40,1000.00\r\n"); // a negative round-off is NOT quote-guarded
+    // a negative round-off is NOT quote-guarded; an invoice without tax ends in "0.00,No" and seven empty GST cells
+    expect(text).toContain(",1000.40,-0.40,1000.00,0.00,No,,,,,,,\r\n");
+    // a taxed invoice: tax total, rounding option, place of supply (code and name), both GSTINs and states
+    expect(text).toContain(
+      ",1000.00,0.00,1180.00,180.00,Yes,invoice_total_only,29,Karnataka,27AAAAA0000A1Z5,27,29AAAAA0000A1Z5,29\r\n",
+    );
     expect(csvOf(byName("invoice_lines.csv").rows)).toContain(",10.000,100.04,1000.40,");
     expect(csvOf(byName("items.csv").rows)).toContain(",20.000,2200.00,");
     expect(csvOf(byName("voucher_lines.csv").rows)).toContain(",0.00,123456.50,normal,");
@@ -161,5 +186,164 @@ describe("the files", () => {
     const tb = byName("trial_balance_2026-27.csv");
     expect(tb.description).toMatch(/Posted vouchers only/);
     expect(tb.rows[1]).toEqual(expect.arrayContaining(["Assets", "Cash"]));
+  });
+});
+
+describe("the GST records (workstream H)", () => {
+  const data = sampleData();
+  const cell = (rows: ReturnType<typeof invoiceRows>, row: number, column: string): unknown =>
+    rows[row]![rows[0]!.indexOf(column)];
+
+  it("writes the registration as one row, with the state's name beside its code, and the person as a name", () => {
+    const rows = gstRegistrationRows(data);
+    expect(rows[0]).toEqual([
+      "Registration type",
+      "GSTIN",
+      "State code",
+      "State",
+      "Last changed at (IST)",
+      "Last changed by",
+    ]);
+    expect(rows).toHaveLength(2);
+    expect(rows[1]).toEqual([
+      "regular",
+      "27AAAAA0000A1Z5",
+      "27",
+      "Maharashtra",
+      "2026-04-02T09:00:00+05:30",
+      "Vera Owner",
+    ]);
+  });
+
+  it("writes the six ledgers in the order of the heads, guarding a typed name", () => {
+    const rows = gstLedgerRows(data);
+    expect(rows.slice(1).map((r) => r[0])).toEqual([
+      "Output CGST",
+      "Output SGST",
+      "Output IGST",
+      "Input CGST",
+      "Input SGST",
+      "Input IGST",
+    ]);
+    expect(csvOf(rows)).toContain("'=Output IGST"); // the formula guard
+    expect(rows[6]![3]).toBe("No"); // the inactive one says so
+  });
+
+  it("writes every tax rate with its percentage as a number cell with three decimals, and guards a typed name", () => {
+    const rows = taxRateRows(data);
+    expect(rows).toHaveLength(1 + 3);
+    const text = csvOf(rows);
+    expect(text).toContain(",GST 5%,5.000,Yes,");
+    expect(text).toContain(",GST 18%,18.000,Yes,");
+    expect(text).toContain(",'-12 special,12.500,No,"); // a name that starts with a minus is guarded; the percentage is not
+    expect(text).not.toContain("'12.500");
+    expect(rows[3]![5]).toBe(""); // created by nobody recorded: empty, not a made-up name
+  });
+
+  it("writes the GSTIN and state of a party, and never an e-mail address typed as a person's name", () => {
+    const rows = partyTaxRows(data);
+    expect(rows).toHaveLength(2);
+    expect(rows[1]).toEqual([
+      "00000000-0000-4000-8000-000000000021",
+      "@SUM(A1:A9) Traders",
+      "customer",
+      "29AAAAA0000A1Z5",
+      "29",
+      "Karnataka",
+      "2026-04-02T09:10:00+05:30",
+      "(name hidden: it looks like an e-mail address)",
+    ]);
+    expect(csvOf(rows)).toContain("'@SUM(A1:A9) Traders");
+    expect(csvOf(rows)).not.toContain("owner@example.test");
+  });
+
+  it("writes one row per invoice and rate, the tax kinds as columns, all amounts as exact decimal text", () => {
+    const rows = invoiceTaxLineRows(data);
+    expect(rows[0]).toEqual([
+      "Voucher id",
+      "Invoice number",
+      "Kind",
+      "Status",
+      "Date",
+      "Tax rate (%)",
+      "Taxable value",
+      "CGST",
+      "SGST",
+      "IGST",
+    ]);
+    expect(rows).toHaveLength(2);
+    expect(csvOf(rows)).toContain(",INV-2,sales,posted,2026-07-02,18.000,1000.00,0.00,0.00,180.00\r\n");
+  });
+
+  it("puts the GST snapshot on the invoice row and leaves an untaxed invoice blank", () => {
+    const rows = invoiceRows(data);
+    expect(cell(rows, 1, "GST taxed")).toBe("No");
+    expect(cell(rows, 1, "Place of supply (state code)")).toBeNull();
+    expect(cell(rows, 2, "GST taxed")).toBe("Yes");
+    expect(cell(rows, 2, "Tax rounding option")).toBe("invoice_total_only");
+    expect(cell(rows, 2, "Place of supply (state code)")).toBe("29");
+    expect(cell(rows, 2, "Place of supply (state)")).toBe("Karnataka");
+    expect(cell(rows, 2, "Company state code")).toBe("27");
+    expect(cell(rows, 2, "Party GSTIN")).toBe("29AAAAA0000A1Z5");
+  });
+
+  it("puts HSN/SAC, the tax rate and the taxable value on the invoice line; a leading zero stays; the line's own tax stays empty when none is stored", () => {
+    const rows = invoiceLineRows(data);
+    expect(rows[0]!.slice(-8)).toEqual([
+      "HSN/SAC",
+      "Tax rate id",
+      "Tax rate",
+      "Tax rate (%)",
+      "Taxable value",
+      "CGST",
+      "SGST",
+      "IGST",
+    ]);
+    const text = csvOf(rows);
+    expect(text).toContain(",0101,00000000-0000-4000-8000-000000000081,GST 18%,18.000,1000.00,,,\r\n");
+    // the untaxed line has eight empty cells at the end
+    expect(text).toContain(",1000.40,00000000-0000-4000-8000-000000000022,Sales,,,,,,,,\r\n");
+  });
+
+  it("puts the HSN/SAC code and the default tax rate on the item", () => {
+    const rows = itemRows(data);
+    expect(rows[0]!.slice(-3)).toEqual(["HSN/SAC", "Default tax rate id", "Default tax rate"]);
+    expect(csvOf(rows)).toContain(",7214,00000000-0000-4000-8000-000000000080,GST 5%\r\n");
+  });
+
+  it("a company that never recorded GST gets the five GST files with only their header, and no error", () => {
+    const none = sampleData({
+      gstRegistration: null,
+      gstLedgers: [],
+      taxRates: [],
+      partyTax: [],
+      invoiceTaxLines: [],
+    });
+    const files = buildExportFiles(none);
+    for (const name of [
+      "gst_registration.csv",
+      "gst_ledgers.csv",
+      "tax_rates.csv",
+      "party_tax_details.csv",
+      "invoice_tax_lines.csv",
+    ]) {
+      const file = files.find((f) => f.name === name);
+      expect(file, name).toBeDefined();
+      expect(file!.rows, name).toHaveLength(1);
+    }
+  });
+
+  it("never turns a state code into a guess: an unknown code has an empty name", () => {
+    const odd = sampleData({
+      gstRegistration: { type: "regular", gstin: null, stateCode: "28", updatedAtIst: "x", updatedBy: null },
+    });
+    expect(gstRegistrationRows(odd)[1]!.slice(2, 4)).toEqual(["28", ""]);
+  });
+
+  it("says in the descriptions what is stored where, without any claim about the law", () => {
+    const files = buildExportFiles(data);
+    const words = files.map((f) => `${f.name} ${f.description}`).join("\n");
+    expect(words).toContain("Round each tax line");
+    expect(words).not.toMatch(/compliant|compliance|legally sufficient|filing-ready|GST-ready/i);
   });
 });

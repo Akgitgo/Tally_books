@@ -25,10 +25,20 @@ import { exceedsRowCap, type Fingerprint } from "../../src/modules/company-expor
 import { crc32 } from "../../src/modules/company-export/zip";
 import { createCompany } from "../../src/modules/companies";
 import { createFinancialYear, setFinancialYearStatus } from "../../src/modules/financial-years";
-import { saveAndPostInvoice, saveInvoiceDraft } from "../../src/modules/invoices";
+import {
+  createGstLedgers,
+  createTaxRate,
+  getGstReport,
+  setGstRegistration,
+  setItemTax,
+  setPartyTax,
+  updateTaxRate,
+} from "../../src/modules/gst";
+import { createRoundOffLedger, saveAndPostInvoice, saveInvoiceDraft } from "../../src/modules/invoices";
 import { createCustomRole } from "../../src/modules/members";
 import { saveOpeningBalances } from "../../src/modules/opening-balances";
 import { createParty } from "../../src/modules/parties";
+import { setCompanyPolicy } from "../../src/modules/policies";
 import { getTrialBalance, trialBalanceCsv } from "../../src/modules/reports";
 import { createItem, createStockLedgers, saveAndPostAdjustment } from "../../src/modules/stock";
 import { reverseVoucher, saveAndPost, saveDraft } from "../../src/modules/vouchers";
@@ -171,8 +181,23 @@ let owner: VerifiedUser,
 let co: string, otherCo: string;
 let fyOld: string, fyNew: string;
 let draftJournalId: string, draftInvoiceId: string, paymentId: string, reversalId: string, saleId: string;
+const gstInvoice: Record<"intra" | "inter" | "purchase" | "draft" | "perLine", string> = {
+  intra: "",
+  inter: "",
+  purchase: "",
+  draft: "",
+  perLine: "",
+};
+let bareCo: string;
 const FORMULA = '=HYPERLINK("http://evil.example","click")';
 const OTHER_SECRET = `OTHER-SECRET-${tag}`;
+// GST records of the company and of the OTHER company (whose recognisable values must never appear in the first company's copy)
+const COMPANY_GSTIN = "27AAAAA0000A1Z5";
+const ALPHA_GSTIN = "29AAAAA0000A1Z5";
+const VENDOR_GSTIN = "27CCCCC2222C1Z4";
+const OTHER_GSTIN = "29BBBBB1111B1Z6";
+const OTHER_RATE = `OtherRate-${tag}`;
+const OTHER_BUYER = `OtherBuyer-${tag}`;
 
 beforeAll(async () => {
   vi.stubEnv("DATABASE_URL", localUrl("app_runtime"));
@@ -317,6 +342,76 @@ beforeAll(async () => {
     }),
   );
 
+  // GST (workstream H): a Regular registration, the six ledgers, three rates (one switched off), party details, an item's
+  // HSN/SAC and rate, then taxed documents in both ways (CGST + SGST inside the state, IGST outside), a bill with input tax,
+  // a taxed draft, and one saved under "round each tax line" (the only option that stores the tax of each line).
+  // The invoices above were saved before any registration existed: they stay untaxed.
+  unwrap(await setGstRegistration(owner, co, { type: "regular", gstin: COMPANY_GSTIN, state: "27" }));
+  unwrap(await createGstLedgers(owner, co, { outputGroupId: liabilities, inputGroupId: assets }));
+  unwrap(await createRoundOffLedger(owner, co, { groupId: expenses }));
+  const rate18 = unwrap(await createTaxRate(owner, co, { name: "GST 18%", rate: "18" }));
+  const rate5 = unwrap(await createTaxRate(owner, co, { name: "GST 5%", rate: "5" }));
+  const rateOld = unwrap(await createTaxRate(owner, co, { name: "=Old 12%", rate: "12" }));
+  unwrap(await updateTaxRate(owner, co, { id: rateOld, name: "=Old 12%", active: false }));
+  const localBuyer = unwrap(await createParty(owner, co, { kind: "customer", name: "Local Buyer", groupId: assets }));
+  unwrap(await setPartyTax(owner, co, { ledgerId: customer, gstin: ALPHA_GSTIN, state: "29" }));
+  unwrap(await setPartyTax(owner, co, { ledgerId: supplier, gstin: VENDOR_GSTIN, state: "27" }));
+  unwrap(await setItemTax(owner, co, { itemId: rod, hsn: "7214", rateId: rate5 }));
+  const gline = (amount: string, rateId: string | null, hsn: string | null = null) => ({
+    description: "Goods",
+    quantity: "1",
+    rate: amount,
+    ledgerId: sales,
+    ...(rateId !== null ? { taxRateId: rateId } : {}),
+    ...(hsn !== null ? { hsnSac: hsn } : {}),
+  });
+  gstInvoice.intra = unwrap(
+    await saveAndPostInvoice(owner, co, {
+      kind: "sales",
+      partyId: localBuyer,
+      date: "2026-08-01",
+      lines: [gline("1000.00", rate18, "7214"), gline("500.00", rate5, "1001"), gline("100.00", null)],
+    }),
+  ).id;
+  gstInvoice.inter = unwrap(
+    await saveAndPostInvoice(owner, co, {
+      kind: "sales",
+      partyId: customer, // Alpha Traders is recorded in state 29: IGST
+      date: "2026-08-02",
+      lines: [gline("2000.00", rate18, "7214")],
+    }),
+  ).id;
+  gstInvoice.purchase = unwrap(
+    await saveAndPostInvoice(owner, co, {
+      kind: "purchase",
+      partyId: supplier,
+      date: "2026-08-03",
+      lines: [{ description: "Goods", quantity: "1", rate: "400.00", ledgerId: rent, taxRateId: rate18 }],
+    }),
+  ).id;
+  gstInvoice.draft = unwrap(
+    await saveInvoiceDraft(owner, co, {
+      kind: "sales",
+      partyId: localBuyer,
+      date: "2026-08-04",
+      lines: [gline("200.00", rate5, "1001")],
+    }),
+  );
+  unwrap(await setCompanyPolicy(owner, co, { key: "tax_rounding", value: "per_tax_line" }));
+  gstInvoice.perLine = unwrap(
+    await saveAndPostInvoice(owner, co, {
+      kind: "sales",
+      partyId: localBuyer,
+      date: "2026-08-05",
+      lines: [gline("10.10", rate5, "1001"), gline("10.10", rate5, "1001")],
+    }),
+  ).id;
+  unwrap(await setCompanyPolicy(owner, co, { key: "tax_rounding", value: "invoice_total_only" }));
+
+  // a company that never recorded GST (and has no financial year, no ledger, nothing)
+  bareCo = unwrap(await createCompany(owner, { name: `Bare Co ${tag}`, fyStartMonth: 4 }));
+  ids.companies.push(bareCo);
+
   // another company with its own recognisable data: it must never appear in the first company's copy
   unwrap(
     await createFinancialYear(otherOwner, otherCo, {
@@ -345,7 +440,28 @@ beforeAll(async () => {
       idempotencyKey: `export-${tag}-0003`,
     }),
   );
-});
+  // the other company's GST records: a registration, six ledgers, a rate, a party with a GSTIN and one taxed sale
+  const otherDuties = unwrap(await createGroup(otherOwner, otherCo, { name: "Duties", nature: "liability" }));
+  const otherIncome = unwrap(await createGroup(otherOwner, otherCo, { name: "Income", nature: "income" }));
+  const otherSales = unwrap(await createLedger(otherOwner, otherCo, { groupId: otherIncome, name: "Other sales" }));
+  unwrap(await setGstRegistration(otherOwner, otherCo, { type: "regular", gstin: OTHER_GSTIN, state: "29" }));
+  unwrap(await createGstLedgers(otherOwner, otherCo, { outputGroupId: otherDuties, inputGroupId: otherAssets }));
+  const otherRate = unwrap(await createTaxRate(otherOwner, otherCo, { name: OTHER_RATE, rate: "7.5" }));
+  const otherBuyer = unwrap(
+    await createParty(otherOwner, otherCo, { kind: "customer", name: OTHER_BUYER, groupId: otherAssets }),
+  );
+  unwrap(await setPartyTax(otherOwner, otherCo, { ledgerId: otherBuyer, gstin: OTHER_GSTIN, state: "29" }));
+  unwrap(
+    await saveAndPostInvoice(otherOwner, otherCo, {
+      kind: "sales",
+      partyId: otherBuyer,
+      date: "2026-06-20",
+      lines: [
+        { description: "Other goods", quantity: "1", rate: "5000.00", ledgerId: otherSales, taxRateId: otherRate },
+      ],
+    }),
+  );
+}, 120_000);
 
 afterAll(async () => {
   await disconnectPrismaForTests();
@@ -363,10 +479,15 @@ afterAll(async () => {
       "stock_sequences",
       "stock_adjustment_lines",
       "stock_settings",
+      "invoice_tax_lines",
       "invoice_lines",
       "invoices",
       "invoice_settings",
       "items",
+      "tax_rates",
+      "gst_settings",
+      "party_tax_details",
+      "gst_registration",
       "company_policies",
       "voucher_lines",
       "voucher_reversals",
@@ -441,6 +562,9 @@ describe("the bundle", () => {
       ledgers: await count("ledgers", co),
       financial_years: await count("financial_years", co),
       memberships: await count("memberships", co),
+      tax_rates: await count("tax_rates", co),
+      party_tax_details: await count("party_tax_details", co),
+      invoice_tax_lines: await count("invoice_tax_lines", co),
     };
     auditBefore = await count("audit_log", co);
     bundle = toBundle(await exportCompany(owner, co));
@@ -457,9 +581,14 @@ describe("the bundle", () => {
       "voucher_lines.csv",
       "invoices.csv",
       "invoice_lines.csv",
+      "invoice_tax_lines.csv",
       "items.csv",
       "stock_movements.csv",
       "stock_adjustment_lines.csv",
+      "gst_registration.csv",
+      "gst_ledgers.csv",
+      "tax_rates.csv",
+      "party_tax_details.csv",
       "trial_balance_2025-26.csv",
       "trial_balance_2026-27.csv",
       "audit_log.csv",
@@ -484,7 +613,14 @@ describe("the bundle", () => {
     expect(rows("ledgers.csv")).toBe(before.ledgers);
     expect(rows("financial_years.csv")).toBe(before.financial_years);
     expect(rows("members.csv")).toBe(before.memberships);
-    expect(rows("parties.csv")).toBe(2); // the customer and the supplier
+    expect(rows("parties.csv")).toBe(3); // two customers and the supplier
+    // the GST records: the tables' rows, one for one (a registration and six ledgers are single records)
+    expect(rows("tax_rates.csv")).toBe(before.tax_rates);
+    expect(rows("party_tax_details.csv")).toBe(before.party_tax_details);
+    expect(rows("invoice_tax_lines.csv")).toBe(before.invoice_tax_lines);
+    expect(rows("gst_registration.csv")).toBe(1);
+    expect(rows("gst_ledgers.csv")).toBe(6);
+    expect([before.tax_rates, before.party_tax_details, before.invoice_tax_lines]).toEqual([3, 2, 6]);
     // the audit trail: the whole history as it was BEFORE this export (the file does not contain its own event)
     expect(rows("audit_log.csv")).toBe(auditBefore);
     // sanity: the books are not empty, so the equalities above mean something
@@ -500,7 +636,8 @@ describe("the bundle", () => {
     expect(manifest.exported_at_ist).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+05:30$/);
     expect(manifest.exported_at_utc).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
     expect(manifest.not_included).toEqual([...NOT_INCLUDED]);
-    expect(manifest.not_included.join(" ")).toContain("GST data not included yet");
+    expect(manifest.not_included.join(" ")).not.toContain("GST data not included yet"); // the GST records are in the files
+    expect(manifest.not_included.join(" ")).toMatch(/e-way bill/);
     expect(manifest.files.map((f: { name: string }) => f.name)).toEqual(
       [...bundle.files.keys()].filter((n) => n !== "manifest.json"),
     );
@@ -685,6 +822,289 @@ describe("the bundle", () => {
     expect(bundle.everything).not.toContain("999.00");
   });
 
+  it("another company's GST records never appear either: its GSTIN, its rate, its party", () => {
+    for (const secret of [OTHER_GSTIN, OTHER_RATE, OTHER_BUYER, "7.500"]) {
+      expect(bundle.everything, secret).not.toContain(secret);
+    }
+    // and the first company's own are all there
+    for (const own of [COMPANY_GSTIN, ALPHA_GSTIN, VENDOR_GSTIN, "GST 18%", "GST 5%"]) {
+      expect(bundle.everything, own).toContain(own);
+    }
+  });
+
+  it("gst_registration.csv, gst_ledgers.csv, tax_rates.csv and party_tax_details.csv hold what the company recorded", () => {
+    const registration = bundle.csv("gst_registration.csv");
+    expect(registration[0]).toEqual([
+      "Registration type",
+      "GSTIN",
+      "State code",
+      "State",
+      "Last changed at (IST)",
+      "Last changed by",
+    ]);
+    expect(registration).toHaveLength(2);
+    expect(registration[1]!.slice(0, 4)).toEqual(["regular", COMPANY_GSTIN, "27", "Maharashtra"]);
+    expect(registration[1]![5]).toBe("Vera Owner"); // a name, never an id or an e-mail address
+
+    const ledgers = bundle.csv("gst_ledgers.csv");
+    expect(ledgers[0]).toEqual(["GST head", "Ledger id", "Ledger", "Active"]);
+    expect(ledgers.slice(1).map((r) => [r[0], r[2], r[3]])).toEqual([
+      ["Output CGST", "Output CGST", "Yes"],
+      ["Output SGST", "Output SGST", "Yes"],
+      ["Output IGST", "Output IGST", "Yes"],
+      ["Input CGST", "Input CGST", "Yes"],
+      ["Input SGST", "Input SGST", "Yes"],
+      ["Input IGST", "Input IGST", "Yes"],
+    ]);
+    // the ledger ids join to ledgers.csv
+    const ledgerIds = new Set(bundle.csv("ledgers.csv").map((r) => r[0]));
+    for (const r of ledgers.slice(1)) expect(ledgerIds.has(r[1]!), r[2]).toBe(true);
+
+    const rates = bundle.csv("tax_rates.csv");
+    expect(rates[0]).toEqual([
+      "Id",
+      "Name",
+      "Rate (%)",
+      "Active",
+      "Created at (IST)",
+      "Created by",
+      "Last changed at (IST)",
+    ]);
+    expect(rates.slice(1).map((r) => [r[1], r[2], r[3]])).toEqual([
+      ["GST 5%", "5.000", "Yes"],
+      ["'=Old 12%", "12.000", "No"], // a typed name that starts with = is guarded; the percentage is a plain number
+      ["GST 18%", "18.000", "Yes"],
+    ]);
+
+    const parties = bundle.csv("party_tax_details.csv");
+    expect(parties[0]).toEqual([
+      "Ledger id",
+      "Party",
+      "Kind",
+      "GSTIN",
+      "State code",
+      "State",
+      "Last changed at (IST)",
+      "Last changed by",
+    ]);
+    expect(parties.slice(1).map((r) => [r[1], r[2], r[3], r[4], r[5], r[7]])).toEqual([
+      ["Alpha Traders", "customer", ALPHA_GSTIN, "29", "Karnataka", "Vera Owner"],
+      ["Vendor Supplies", "supplier", VENDOR_GSTIN, "27", "Maharashtra", "Vera Owner"],
+    ]);
+  });
+
+  it("invoices.csv carries the GST snapshot of each invoice and leaves an untaxed one blank", () => {
+    const invoices = bundle.csv("invoices.csv");
+    const h = invoices[0]!;
+    const byId = new Map(invoices.slice(1).map((r) => [r[h.indexOf("Voucher id")]!, r]));
+    const col = (id: string, name: string): string => byId.get(id)![h.indexOf(name)]!;
+
+    // saved before the registration existed: untaxed, nothing in the GST columns
+    for (const name of [
+      "Tax rounding option",
+      "Place of supply (state code)",
+      "Place of supply (state)",
+      "Company GSTIN",
+      "Company state code",
+      "Party GSTIN",
+      "Party state code",
+    ]) {
+      expect(col(saleId, name), name).toBe("");
+    }
+    expect(col(saleId, "GST taxed")).toBe("No");
+    expect(col(saleId, "Tax total")).toBe("0.00");
+
+    // inside the state: place of supply is the company's state, tax 90.00 + 90.00 + 12.50 + 12.50 = 205.00
+    expect(col(gstInvoice.intra, "GST taxed")).toBe("Yes");
+    expect(col(gstInvoice.intra, "Tax total")).toBe("205.00");
+    expect(col(gstInvoice.intra, "Total")).toBe("1805.00");
+    expect(col(gstInvoice.intra, "Place of supply (state code)")).toBe("27");
+    expect(col(gstInvoice.intra, "Place of supply (state)")).toBe("Maharashtra");
+    expect(col(gstInvoice.intra, "Company GSTIN")).toBe(COMPANY_GSTIN);
+    expect(col(gstInvoice.intra, "Company state code")).toBe("27");
+    expect(col(gstInvoice.intra, "Party GSTIN")).toBe(""); // Local Buyer has none recorded
+    expect(col(gstInvoice.intra, "Tax rounding option")).toBe("invoice_total_only");
+
+    // outside the state: IGST 360.00, the party's GSTIN and state saved with the invoice
+    expect(col(gstInvoice.inter, "Tax total")).toBe("360.00");
+    expect(col(gstInvoice.inter, "Place of supply (state)")).toBe("Karnataka");
+    expect(col(gstInvoice.inter, "Party GSTIN")).toBe(ALPHA_GSTIN);
+    expect(col(gstInvoice.inter, "Party state code")).toBe("29");
+
+    // a bill: the supplier's snapshot; a taxed draft says draft; the per-line option is recorded on its invoice
+    expect(col(gstInvoice.purchase, "Kind")).toBe("purchase");
+    expect(col(gstInvoice.purchase, "Party GSTIN")).toBe(VENDOR_GSTIN);
+    expect(col(gstInvoice.purchase, "Tax total")).toBe("72.00");
+    expect(col(gstInvoice.draft, "Status")).toBe("draft");
+    expect(col(gstInvoice.draft, "GST taxed")).toBe("Yes");
+    expect(col(gstInvoice.draft, "Tax total")).toBe("10.00");
+    expect(col(gstInvoice.perLine, "Tax rounding option")).toBe("per_tax_line");
+    expect(col(gstInvoice.perLine, "Tax total")).toBe("1.00");
+  });
+
+  it("invoice_lines.csv carries HSN/SAC, the tax rate and the taxable value; a line's own tax only under 'round each tax line'", () => {
+    const lines = bundle.csv("invoice_lines.csv");
+    const h = lines[0]!;
+    const of = (voucherId: string) => lines.slice(1).filter((r) => r[h.indexOf("Voucher id")] === voucherId);
+    const cells = (r: string[], names: string[]) => names.map((n) => r[h.indexOf(n)]);
+    const names = ["HSN/SAC", "Tax rate", "Tax rate (%)", "Taxable value", "CGST", "SGST", "IGST"];
+
+    const intra = of(gstInvoice.intra);
+    expect(intra).toHaveLength(3);
+    expect(cells(intra[0]!, names)).toEqual(["7214", "GST 18%", "18.000", "1000.00", "", "", ""]);
+    expect(cells(intra[1]!, names)).toEqual(["1001", "GST 5%", "5.000", "500.00", "", "", ""]);
+    expect(cells(intra[2]!, names)).toEqual(["", "", "", "", "", "", ""]); // a line without a rate is untaxed
+    // under "round each tax line" the tax of each line is stored: 10.10 x 2.5% = 0.2525, half up 0.25, on each of the two lines
+    const perLine = of(gstInvoice.perLine);
+    expect(perLine).toHaveLength(2);
+    for (const r of perLine)
+      expect(cells(r, names)).toEqual(["1001", "GST 5%", "5.000", "10.10", "0.25", "0.25", "0.00"]);
+    // the tax rate id joins to tax_rates.csv
+    const rateIds = new Set(bundle.csv("tax_rates.csv").map((r) => r[0]));
+    for (const r of [...intra, ...perLine].filter((r) => r[h.indexOf("Tax rate id")] !== "")) {
+      expect(rateIds.has(r[h.indexOf("Tax rate id")]!)).toBe(true);
+    }
+    // an untaxed line of an older invoice is blank in all eight GST cells
+    const older = lines
+      .slice(1)
+      .find((r) => r[h.indexOf("Quantity")] === "15.000" && r[h.indexOf("Amount")] === "1950.00")!;
+    expect(cells(older, [...names, "Tax rate id"])).toEqual(["", "", "", "", "", "", "", ""]);
+  });
+
+  it("items.csv carries the HSN/SAC code and the default tax rate of an item", () => {
+    const items = bundle.csv("items.csv");
+    const h = items[0]!;
+    const rod = items.slice(1).find((r) => r[h.indexOf("Name")] === "Steel rod")!;
+    expect(rod[h.indexOf("HSN/SAC")]).toBe("7214");
+    expect(rod[h.indexOf("Default tax rate")]).toBe("GST 5%");
+    const bolt = items.slice(1).find((r) => r[h.indexOf("Name")] === "Bolt")!;
+    expect([bolt[h.indexOf("HSN/SAC")], bolt[h.indexOf("Default tax rate")]]).toEqual(["", ""]);
+  });
+
+  it("the tax in invoice_tax_lines.csv equals the movement of the six GST ledgers made by those same invoices, and the GST module's report", async () => {
+    const taxLines = bundle.csv("invoice_tax_lines.csv");
+    const th = taxLines[0]!;
+    expect(th).toEqual([
+      "Voucher id",
+      "Invoice number",
+      "Kind",
+      "Status",
+      "Date",
+      "Tax rate (%)",
+      "Taxable value",
+      "CGST",
+      "SGST",
+      "IGST",
+    ]);
+    const tcol = (r: string[], name: string): string => r[th.indexOf(name)]!;
+    const taxRows = taxLines.slice(1);
+    expect(taxRows.map((r) => tcol(r, "Voucher id")).sort()).toEqual(
+      [
+        gstInvoice.intra,
+        gstInvoice.intra, // two rates
+        gstInvoice.inter,
+        gstInvoice.purchase,
+        gstInvoice.draft,
+        gstInvoice.perLine,
+      ].sort(),
+    );
+    expect(taxRows.find((r) => tcol(r, "Voucher id") === gstInvoice.draft)![th.indexOf("Status")]).toBe("draft");
+
+    // the six ledgers by head, from gst_ledgers.csv
+    const heads = new Map(
+      bundle
+        .csv("gst_ledgers.csv")
+        .slice(1)
+        .map((r) => [r[0]!, r[2]!]),
+    );
+    const lineRows = bundle.csv("voucher_lines.csv");
+    const lh = lineRows[0]!;
+    const taxPostings = lineRows.slice(1).filter((r) => r[lh.indexOf("Line kind")] === "tax");
+    // no tax posting exists for a voucher that has no tax line, and none is missing
+    expect(new Set(taxPostings.map((r) => r[lh.indexOf("Voucher id")]))).toEqual(
+      new Set(taxRows.map((r) => tcol(r, "Voucher id"))),
+    );
+    const posted = (voucherId: string, ledgerName: string, side: "Debit" | "Credit"): Money =>
+      Money.sum(
+        taxPostings
+          .filter((r) => r[lh.indexOf("Voucher id")] === voucherId && r[lh.indexOf("Ledger")] === ledgerName)
+          .map((r) => Money.parse(r[lh.indexOf(side)]!)),
+      );
+    const taxOf = (voucherId: string, column: "CGST" | "SGST" | "IGST"): Money =>
+      Money.sum(taxRows.filter((r) => tcol(r, "Voucher id") === voucherId).map((r) => Money.parse(tcol(r, column))));
+
+    const invoiceKind = new Map(taxRows.map((r) => [tcol(r, "Voucher id"), tcol(r, "Kind")]));
+    for (const [voucherId, kind] of invoiceKind) {
+      // sales credit the OUTPUT ledgers, a purchase bill debits the INPUT ledgers
+      const [prefix, side] = kind === "sales" ? (["Output", "Credit"] as const) : (["Input", "Debit"] as const);
+      for (const tax of ["CGST", "SGST", "IGST"] as const) {
+        const ledgerName = heads.get(`${prefix} ${tax}`)!;
+        expect(posted(voucherId, ledgerName, side).toString(), `${kind} ${voucherId} ${tax}`).toBe(
+          taxOf(voucherId, tax).toString(),
+        );
+      }
+    }
+
+    // the totals of the whole file per head equal the total posted to that ledger by tax postings, drafts included
+    for (const [head, ledgerName] of heads) {
+      const [prefix, tax] = head.split(" ") as ["Output" | "Input", "CGST" | "SGST" | "IGST"];
+      const fromFile = Money.sum(
+        taxRows
+          .filter((r) => tcol(r, "Kind") === (prefix === "Output" ? "sales" : "purchase"))
+          .map((r) => Money.parse(tcol(r, tax))),
+      );
+      const side = prefix === "Output" ? "Credit" : "Debit";
+      const fromPostings = Money.sum(
+        taxPostings.filter((r) => r[lh.indexOf("Ledger")] === ledgerName).map((r) => Money.parse(r[lh.indexOf(side)]!)),
+      );
+      expect(fromFile.toString(), head).toBe(fromPostings.toString());
+    }
+
+    // known amounts: output CGST = 90.00 + 12.50 + 5.00 (draft) + 0.50; IGST = 360.00; input CGST = input SGST = 36.00
+    const total = (kind: string, tax: "CGST" | "SGST" | "IGST"): string =>
+      Money.sum(taxRows.filter((r) => tcol(r, "Kind") === kind).map((r) => Money.parse(tcol(r, tax)))).toString();
+    expect(total("sales", "CGST")).toBe("108.00");
+    expect(total("sales", "SGST")).toBe("108.00");
+    expect(total("sales", "IGST")).toBe("360.00");
+    expect(total("purchase", "CGST")).toBe("36.00");
+    expect(total("purchase", "IGST")).toBe("0.00");
+
+    // and the GST module's own working paper, which reads POSTED invoices only (the draft's 10.00 is not in it)
+    const view = await getGstReport(owner, co, { from: "2026-04-01", to: "2027-03-31" });
+    const report = view?.report;
+    expect(report).toBeTruthy();
+    const postedTotal = (kind: string, tax: "CGST" | "SGST" | "IGST"): string =>
+      Money.sum(
+        taxRows
+          .filter((r) => tcol(r, "Kind") === kind && tcol(r, "Status") === "posted")
+          .map((r) => Money.parse(tcol(r, tax))),
+      ).toString();
+    expect(report!.outward.total.cgst).toBe(postedTotal("sales", "CGST"));
+    expect(report!.outward.total.sgst).toBe(postedTotal("sales", "SGST"));
+    expect(report!.outward.total.igst).toBe(postedTotal("sales", "IGST"));
+    expect(report!.inward.total.cgst).toBe(postedTotal("purchase", "CGST"));
+    expect(report!.inward.total.igst).toBe(postedTotal("purchase", "IGST"));
+  });
+
+  it("a company that never recorded GST exports the five GST files with only their header, and nothing fails", async () => {
+    const empty = toBundle(await exportCompany(owner, bareCo));
+    for (const name of [
+      "gst_registration.csv",
+      "gst_ledgers.csv",
+      "tax_rates.csv",
+      "party_tax_details.csv",
+      "invoice_tax_lines.csv",
+    ]) {
+      expect(empty.files.has(name), name).toBe(true);
+      expect(empty.csv(name), name).toHaveLength(1); // the header only
+    }
+    const manifest = JSON.parse(text(empty.files.get("manifest.json")!));
+    for (const f of manifest.files as { name: string; rows: number | null }[]) {
+      if (f.name === "gst_registration.csv" || f.name === "tax_rates.csv") expect(f.rows, f.name).toBe(0);
+    }
+    expect(empty.everything).not.toContain(COMPANY_GSTIN); // nothing of the first company
+  });
+
   it("recorded the download as the application event audit.exported: the scope and counts only, never any data", async () => {
     const events = await withClient(
       "admin",
@@ -757,13 +1177,26 @@ describe("the row cap", () => {
     items: 1,
     movements: 1,
     adjustmentLines: 1,
+    rateRows: 1,
+    partyDetailRows: 1,
+    taxLineRows: 1,
     members: 1,
     audit: 200_000,
     auditNewest: "1",
   };
   it("is checked from the counts before anything heavy is read: exactly the cap passes, one more is refused", () => {
     expect(exceedsRowCap(ok)).toBe(false);
-    for (const key of ["vouchers", "voucherLines", "audit", "items", "movements", "members"] as const) {
+    for (const key of [
+      "vouchers",
+      "voucherLines",
+      "audit",
+      "items",
+      "movements",
+      "members",
+      "rateRows",
+      "partyDetailRows",
+      "taxLineRows",
+    ] as const) {
       expect(exceedsRowCap({ ...ok, [key]: 200_001 }), key).toBe(true);
     }
   });

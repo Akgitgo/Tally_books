@@ -34,6 +34,7 @@ const INCLUDED: readonly string[] = [
   "The chart of accounts: groups, ledgers, and the customers and suppliers.",
   "Every voucher and every posting line, drafts included (marked as drafts), with who created and posted each one and when.",
   "Sales invoices and purchase bills with their lines, the items, and the stock ledger.",
+  "The GST records the company has entered: its registration (type, GSTIN, state), the six GST ledgers, the tax rates, the GSTIN and state of customers and suppliers, and on every invoice and bill the place of supply, HSN/SAC codes, tax rates and the tax by rate. A company that never recorded GST gets these files with only their column headings.",
   "A trial balance for each financial year (posted vouchers only).",
   "The whole audit trail, in the layout of the audit log page.",
   "The people with access to the company: names and roles, no e-mail addresses.",

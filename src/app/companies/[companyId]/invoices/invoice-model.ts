@@ -222,7 +222,13 @@ function rateValid(raw: string): boolean {
  * exact to the paisa (with the exact product, so the person can change the quantity or the rate). With `strict` (after a
  * failed save) what is merely missing is reported too: a description, a quantity, a rate or a ledger.
  */
-export function rowIssues(line: InvoiceLineState, strict: boolean, kind?: "sales" | "purchase"): RowIssue[] {
+export function rowIssues(
+  line: InvoiceLineState,
+  strict: boolean,
+  kind?: "sales" | "purchase",
+  /** A business document (quotation, order) has no ledger on its lines: pass `false` and none is asked for. */
+  ledgerRequired = true,
+): RowIssue[] {
   if (isBlankLine(line)) return [];
   const issues: RowIssue[] = [];
   if (strict && line.description.trim() === "") {
@@ -249,7 +255,7 @@ export function rowIssues(line: InvoiceLineState, strict: boolean, kind?: "sales
       }
     }
   }
-  if (strict && line.ledgerId === "" && !needsNoLedger(line, kind)) {
+  if (ledgerRequired && strict && line.ledgerId === "" && !needsNoLedger(line, kind)) {
     issues.push({ field: "ledger", message: "Choose a ledger from the list." });
   }
   // The HSN/SAC is optional, but when typed it must be 4, 6 or 8 digits (the database refuses anything else).
@@ -378,6 +384,8 @@ export interface LineProblemText {
 export function prepareLines(
   lines: readonly InvoiceLineState[],
   kind?: "sales" | "purchase",
+  /** `false` for a business document: its lines have no ledger (the wire line then carries an empty `ledgerId` to drop). */
+  ledgerRequired = true,
 ): {
   lines: WireInvoiceLine[];
   problems: LineProblemText[];
@@ -387,7 +395,7 @@ export function prepareLines(
   lines.forEach((line, index) => {
     if (isBlankLine(line)) return;
     const row = index + 1;
-    const issues = rowIssues(line, true, kind);
+    const issues = rowIssues(line, true, kind, ledgerRequired);
     if (issues.length > 0) {
       for (const issue of issues) problems.push({ row, message: `Line ${row}: ${issue.message}` });
       return;
@@ -397,7 +405,7 @@ export function prepareLines(
       quantity: canonicalDecimal(line.quantity),
       rate: canonicalDecimal(line.rate),
       // The database posts a purchase item line to the Inventory ledger: no ledger is sent for it.
-      ledgerId: needsNoLedger(line, kind) ? "" : line.ledgerId,
+      ledgerId: !ledgerRequired || needsNoLedger(line, kind) ? "" : line.ledgerId,
       ...((line.itemId ?? "") !== "" ? { itemId: line.itemId } : {}),
       ...((line.taxRateId ?? "") !== "" ? { taxRateId: line.taxRateId } : {}),
       ...((line.hsnSac ?? "").trim() !== "" ? { hsnSac: (line.hsnSac ?? "").trim() } : {}),

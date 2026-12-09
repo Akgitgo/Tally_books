@@ -51,6 +51,30 @@ describe("companyCrumbs", () => {
     ]);
   });
 
+  it("names the quotation and order pages", () => {
+    expect(crumbs("/quotations").map((c) => c.label)).toEqual(["Sharma Traders", "Quotations"]);
+    expect(crumbs("/quotations/new").map((c) => c.label)).toEqual(["Sharma Traders", "Quotations", "New quotation"]);
+    expect(crumbs(`/quotations/${VOUCHER}`).map((c) => c.label)).toEqual(["Sharma Traders", "Quotations", "Details"]);
+    expect(crumbs("/sales-orders").map((c) => c.label)).toEqual(["Sharma Traders", "Sales orders"]);
+    expect(crumbs("/sales-orders/new").map((c) => c.label)).toEqual([
+      "Sharma Traders",
+      "Sales orders",
+      "New sales order",
+    ]);
+    expect(crumbs(`/sales-orders/${VOUCHER}/print`).map((c) => c.label)).toEqual([
+      "Sharma Traders",
+      "Sales orders",
+      "Details",
+      "Print",
+    ]);
+    expect(crumbs("/purchase-orders").map((c) => c.label)).toEqual(["Sharma Traders", "Purchase orders"]);
+    expect(crumbs("/purchase-orders/new").map((c) => c.label)).toEqual([
+      "Sharma Traders",
+      "Purchase orders",
+      "New purchase order",
+    ]);
+  });
+
   it("names the GST settings and the GST working paper", () => {
     expect(crumbs("/settings/gst").map((c) => c.label)).toEqual(["Sharma Traders", "Settings", "GST"]);
     expect(crumbs("/reports/gst").map((c) => c.label)).toEqual(["Sharma Traders", "Reports", "GST working paper"]);
