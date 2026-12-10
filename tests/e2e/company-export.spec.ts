@@ -333,7 +333,9 @@ test.describe("whole-company export (D-063)", () => {
     await expect(exported.first()).not.toContainText("1234.50");
 
     // ---- refused: a request the browser marks as cross-site is the same 404 ----------------------------------------------
-    const crossSite = await page.request.get(href!, { headers: { "Sec-Fetch-Site": "cross-site" } });
+    // maxRetries: Playwright retries only a reset connection (ECONNRESET); a reused keep-alive socket that the server closed
+    // after the long export request reset this refused GET once in a full gate run (2026-12-10). A refused GET is safe to repeat.
+    const crossSite = await page.request.get(href!, { headers: { "Sec-Fetch-Site": "cross-site" }, maxRetries: 3 });
     expect(crossSite.status()).toBe(404);
     await page.goto(`/companies/${id}/audit?action=app`);
     await expect(logTable(page).getByRole("row").filter({ hasText: "audit_log audit.exported" })).toHaveCount(2); // no event for a refusal
