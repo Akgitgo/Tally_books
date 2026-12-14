@@ -1,0 +1,17 @@
+# Reviewed false positive (2026-11-29): the value is the PUBLIC example token from jwt.io (payload {"sub":"1234567890"},
+# signature "SflKxw...") used as a fixture for the log-redaction tests. It signs nothing and is not a credential.
+# One fingerprint, nothing broader: any other finding must still fail the scan.
+77fa4e9a405de03e7f9585e585a989ee7a0296f3:src/lib/logging/logging.test.ts:jwt:6
+
+# Reviewed false positives (2026-12-01, found by the first full-history scan with a real gitleaks binary; the local
+# pre-commit hook could not run it). Rule `generic-api-key` matches the NAME `idempotencyKey` / `secret` next to a
+# high-entropy-looking literal. Each is a unit-test fixture, one exact fingerprint each, nothing broader:
+#  - opening-balances/model.test.ts:130: a dummy 16-character string; vouchers/schemas.test.ts:23: an example UUID.
+#    Each is fed to the idempotency-key validator in a schema test ("accepts a well-formed key"). An idempotency key
+#    is a client-chosen de-duplication token; it grants no access and is not a credential.
+#  - totp.test.ts:6: the PUBLIC test-vector secret of RFC 6238 Appendix B (the ASCII string "12345678901234567890"
+#    in base32), used to check the TOTP helper against the RFC's published codes. It protects nothing.
+# History is not rewritten (project rule), so these are commit-scoped. Any other finding must still fail the scan.
+a283dbd18996bccf9a447e6d988cfdf8b903df81:src/modules/opening-balances/model.test.ts:generic-api-key:130
+e49cc445ec02686f501cdbc566eb3f512696dc4b:src/modules/vouchers/schemas.test.ts:generic-api-key:23
+b82acef83d907119e853bdb356b444bc05baecf3:src/lib/totp.test.ts:generic-api-key:6

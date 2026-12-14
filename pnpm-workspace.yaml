@@ -1,0 +1,42 @@
+# pnpm settings for Khata Grid (single package; this file only carries settings).
+
+# Supply-chain control: refuse any package version published less than 7 days ago
+# (10080 minutes). Newly published releases are where compromised packages appear first.
+minimumReleaseAge: 10080
+
+# pnpm 10 does not run dependency install scripts unless a package is allow-listed here.
+# Each entry is reviewed and justified; the list stays EMPTY until a build step is proven
+# necessary. Reviewed 2026-11-26: pnpm reports "Ignored build scripts: esbuild" (a transitive
+# dependency of vite/vitest). It is NOT needed: esbuild ships its prebuilt binary via an
+# optional platform package, and `pnpm test` + `pnpm build` pass without running its script.
+# Do not run `pnpm approve-builds` without recording the reason here.
+# Reviewed 2026-11-27: pnpm also reports `prisma` and `@prisma/engines` build scripts as ignored. Not needed: the
+# schema-engine binary ships inside the package; `migrate`, `diff` and `generate` were verified without them.
+onlyBuiltDependencies: []
+
+# Peer-dependency exceptions (narrow and named; never a blanket relaxation).
+# eslint-config-next@16.4.6 officially supports ESLint 10 (Next.js docs: "ESLint Plugin" >
+# Setup ESLint), but three of the plugins it bundles still list only ESLint <=9 in their
+# peerDependencies metadata. ESLint 9.x is deprecated by the registry ("no longer
+# supported"), so we use ESLint 10 and allow exactly these three plugin->eslint edges.
+# Revisit (and delete) once the plugins publish ESLint 10 peer ranges.
+peerDependencyRules:
+  allowedVersions:
+    "eslint-plugin-import>eslint": "10"
+    "eslint-plugin-jsx-a11y>eslint": "10"
+    "eslint-plugin-react>eslint": "10"
+
+# Security override (2026-11-27): `prisma > @prisma/config` pins effect@3.20.0, which `pnpm audit` flags
+# (GHSA-7589-6fvf-x4pw, ReDoS in Schema.TemplateLiteral, fixed in 3.22.1). Pin the first patched release
+# (published 2026-07-30, well past the 7-day rule). Only the Prisma CLI loads it, and not with untrusted input;
+# the override removes the finding rather than relying on that. Delete once @prisma/config ships a patched pin.
+overrides:
+  effect: 3.22.1
+  cross-spawn: 7.1.2
+
+# APPLIED 2026-12-08 (owner decision D-057, Option A, no release-age exception): `cross-spawn` is pinned to 7.1.2, the first
+# release that satisfied the 7-day rule (published 2026-11-29 03:57 UTC, installable from 2026-12-06 03:57 UTC). It replaces
+# 7.0.6 (GHSA-ghv9-86vm-4v8m, critical, command injection on Windows when spawning batch files), which was reached through
+# eslint AND through `@prisma/client > prisma > @prisma/dev > foreground-child`. 7.1.2 also contains the fix of the second
+# weakness GHSA-w3gc-668g-rf8f (7.1.1) and the regression fix of 7.1.0. Remove this override when eslint and prisma depend on
+# a patched cross-spawn themselves.

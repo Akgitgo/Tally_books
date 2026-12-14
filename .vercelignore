@@ -1,0 +1,12 @@
+# Files that must never be uploaded by `vercel deploy` (D-018: no deployment without the owner's approval; this is a safety net).
+.env
+.env.*
+!.env.example
+infra/
+test-results/
+playwright-report/
+tests/
+docs/
+prompts.md
+*.log
+.githooks/

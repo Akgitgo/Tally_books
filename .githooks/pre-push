@@ -1,0 +1,8 @@
+#!/bin/sh
+# Khata Grid pre-push hook (compensating control, D-021): "no merge on red" cannot be enforced by GitHub on a
+# private Free repository, so the full local quality gate runs before anything leaves your machine.
+# Needs the local database stack:  pnpm db:up && pnpm db:setup
+# Bypass (discouraged): git push --no-verify
+set -e
+echo "pre-push: running pnpm verify (format, lint, typecheck, tests, database tests, build, bundle scan)..."
+pnpm run verify

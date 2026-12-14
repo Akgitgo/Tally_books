@@ -1,0 +1,152 @@
+# Continuous integration (queue item Q6; decisions D-019, D-021).
+#
+# IMPORTANT - what this does and does NOT do (GitHub Free, private repository; see docs/runbooks/ci.md):
+#   * It RUNS the full quality gate on every push and pull request and shows red/green.
+#   * It does NOT BLOCK anything: branch protection, required status checks, CodeQL and push protection are not
+#     available for a private repository on the Free plan. "No merge on red" is a team rule, not a GitHub setting.
+#   * It has NEVER been run and OBSERVED by the author: first pushed 2026-12-01, but the repository is private and the
+#     results of that run have not been read (GitHub Actions tab, or `gh run list` after `gh auth login`). Treat the
+#     first run someone actually reads as the test of this file and fix what it shows.
+#   * Three INDEPENDENT jobs (2026-12-01): the quality gate, the secret scan and the dependency audit. A failing audit or
+#     secret scan turns the workflow red but no longer makes GitHub skip every later check of the quality gate.
+#
+# Supply-chain choices: only two first-party actions, each pinned to a full commit SHA (a tag can be moved, a SHA
+# cannot); pnpm comes from Corepack at the version pinned in package.json (`packageManager`); the gitleaks binary
+# is downloaded at a pinned version and verified against a pinned SHA-256 before it runs; the workflow token is
+# read-only and no secrets are used.
+
+name: CI
+
+on:
+  pull_request:
+    branches: [main, develop]
+  push:
+    branches: [main, develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CI: "true"
+  NEXT_TELEMETRY_DISABLED: "1"
+  PRISMA_HIDE_UPDATE_MESSAGE: "1"
+  CHECKPOINT_DISABLE: "1"
+
+jobs:
+  verify:
+    name: Quality gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Enable Corepack (pnpm at the version pinned in package.json)
+        run: corepack enable
+
+      - name: Set up Node.js (version from .nvmrc) with the pnpm store cache
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install dependencies exactly as locked
+        run: pnpm install --frozen-lockfile
+
+      - name: Repository hygiene (secret-shaped files, case collisions, generated files)
+        run: pnpm run hygiene
+
+      - name: Formatting
+        run: pnpm run format:check
+
+      - name: Lint (zero warnings, project guardrails)
+        run: pnpm run lint
+
+      - name: Type check
+        run: pnpm run typecheck
+
+      - name: Unit, structural and lint-guardrail tests
+        run: pnpm run test
+
+      # The build runs BEFORE the database stack exists: no DATABASE_URL, no AUTH_API_URL, no .env.local. A build must
+      # never need runtime secrets (a Linux build without them once failed because the logger validated the
+      # environment at import time). The end-to-end step later reuses this build output.
+      - name: Production build
+        run: pnpm run build
+
+      - name: Scan the browser bundle for secrets
+        run: pnpm run scan:bundle
+
+      - name: Start the local database stack (Postgres + Auth in Docker)
+        run: |
+          pnpm run db:up
+          pnpm run db:setup
+
+      - name: Database and authentication tests (real PostgreSQL, real Auth service)
+        run: pnpm run test:db
+
+      - name: Migration drift check
+        run: pnpm run db:drift
+
+      - name: Install the browser for end-to-end tests (bundled Chromium, from the Playwright CDN)
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: End-to-end tests (real browser, production build, real Auth service, real PostgreSQL)
+        run: pnpm run e2e
+
+      - name: Database stack logs (only when something failed)
+        if: failure()
+        run: docker compose --env-file infra/local/.env -f infra/local/compose.yaml logs --no-color --tail 200
+
+  # The next two jobs are deliberately separate from the quality gate (see the header): each one reports its own red or
+  # green and neither can hide the results of the other checks.
+  secret-scan:
+    name: Secret scan (full history)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out (full history)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Secret scan (gitleaks, full history; pinned version and checksum)
+        run: |
+          set -euo pipefail
+          VERSION=8.30.1
+          SHA256=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+          curl -sSfL -o /tmp/gitleaks.tar.gz "https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}/gitleaks_${VERSION}_linux_x64.tar.gz"
+          echo "${SHA256}  /tmp/gitleaks.tar.gz" | sha256sum -c -
+          mkdir /tmp/gitleaks && tar -xzf /tmp/gitleaks.tar.gz -C /tmp/gitleaks gitleaks
+          /tmp/gitleaks/gitleaks git --redact --no-banner -v .
+
+  dependency-audit:
+    name: Dependency audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Enable Corepack (pnpm at the version pinned in package.json)
+        run: corepack enable
+
+      - name: Set up Node.js (version from .nvmrc) with the pnpm store cache
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          # no `cache: pnpm`: this job installs nothing, so there is no store to save (the post step errored on it)
+
+      - name: "Dependency audit (production: any severity; all: high and above)"
+        run: pnpm run audit:deps

@@ -1,0 +1,20 @@
+#!/bin/sh
+# Khata Grid pre-commit hook (compensating control, D-021): GitHub Free cannot block bad pushes on a private
+# repository, so the checks that CAN run on your machine run here.
+#   1. repository hygiene: no secret-shaped / data / generated / case-colliding tracked files
+#   2. gitleaks on the staged changes (when installed; set GITLEAKS_BIN to use a binary that is not on PATH)
+# Install the hooks once with:  pnpm hooks:install      Bypass (discouraged): git commit --no-verify
+set -e
+
+node scripts/ci/hygiene.mjs
+
+GITLEAKS="${GITLEAKS_BIN:-gitleaks}"
+if command -v "$GITLEAKS" >/dev/null 2>&1; then
+  "$GITLEAKS" git --staged --redact --no-banner || {
+    echo "pre-commit: gitleaks found a possible secret in the staged changes. Commit blocked." >&2
+    exit 1
+  }
+else
+  echo "pre-commit WARNING: gitleaks is not installed, so staged changes were NOT scanned for secrets." >&2
+  echo "                    (CI scans the full history, but only after a push.) See docs/runbooks/ci.md." >&2
+fi

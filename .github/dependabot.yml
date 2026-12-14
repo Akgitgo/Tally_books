@@ -1,0 +1,33 @@
+# Dependency update PRs (queue item Q6). Dependabot version updates are available for private repositories on every
+# plan. Each update waits 7 days after a release before it is proposed, matching the repository's own supply-chain
+# rule (pnpm-workspace.yaml minimumReleaseAge); security updates are not delayed.
+#
+# NOT covered, on purpose: the Docker images in infra/local/compose.yaml are pinned by digest and bumped by hand
+# (docs/decisions.md D-030). Merging an update PR still requires a green CI run: that is a team rule (GitHub Free
+# cannot enforce it on a private repository).
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: "chore(deps)"
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 3
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "ci(deps)"

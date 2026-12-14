@@ -1,0 +1,19 @@
+# CODEOWNERS - active. The handle was supplied by the project owner on 2026-11-29 (Q-015); it must belong to someone with write access.
+#
+# On a private repository on the Free plan, CODEOWNERS does NOT enforce required reviews (that needs branch protection or
+# rulesets, which need a paid plan: D-021). It still requests a review from the listed owners on pull requests.
+#
+# Security-sensitive paths a second pair of eyes should always see:
+/prisma/migrations/            @akgitgo
+/prisma/schema.prisma          @akgitgo
+/infra/                        @akgitgo
+/scripts/db/                   @akgitgo
+/src/lib/db/                   @akgitgo
+/src/lib/auth/                 @akgitgo
+/src/lib/tenant.server.ts      @akgitgo
+/src/lib/permissions.ts        @akgitgo
+/src/proxy.ts                  @akgitgo
+/.github/                      @akgitgo
+/docs/decisions.md             @akgitgo
+/docs/tenant-input-reviews.md  @akgitgo
+/docs/DEVELOPMENT_STANDARD.md  @akgitgo

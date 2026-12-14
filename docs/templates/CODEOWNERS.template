@@ -1,0 +1,20 @@
+# CODEOWNERS TEMPLATE - NOT ACTIVE. Copy to .github/CODEOWNERS only after the owner supplies their real GitHub handle
+# (Q-015). The handle below is a PLACEHOLDER: do not guess it; a wrong handle makes GitHub report the file as invalid.
+#
+# On a private repository on the Free plan, CODEOWNERS does NOT enforce required reviews (that needs branch protection or
+# rulesets, which need a paid plan: D-021). It still requests a review from the listed owners on pull requests.
+#
+# Security-sensitive paths a second pair of eyes should always see:
+/prisma/migrations/            @OWNER_GITHUB_HANDLE
+/prisma/schema.prisma          @OWNER_GITHUB_HANDLE
+/infra/                        @OWNER_GITHUB_HANDLE
+/scripts/db/                   @OWNER_GITHUB_HANDLE
+/src/lib/db/                   @OWNER_GITHUB_HANDLE
+/src/lib/auth/                 @OWNER_GITHUB_HANDLE
+/src/lib/tenant.server.ts      @OWNER_GITHUB_HANDLE
+/src/lib/permissions.ts        @OWNER_GITHUB_HANDLE
+/src/proxy.ts                  @OWNER_GITHUB_HANDLE
+/.github/                      @OWNER_GITHUB_HANDLE
+/docs/decisions.md             @OWNER_GITHUB_HANDLE
+/docs/tenant-input-reviews.md  @OWNER_GITHUB_HANDLE
+/docs/DEVELOPMENT_STANDARD.md  @OWNER_GITHUB_HANDLE
