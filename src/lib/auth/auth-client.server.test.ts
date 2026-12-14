@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetServerEnvForTests } from "@/lib/env.server";
 import { createAuthClient } from "./auth-client.server";
 
-const AUTH = "https://auth.example.test/neondb/auth";
+const AUTH = "https://ep-test.neonauth.example.test/neondb/auth";
 const COOKIE = "__Secure-neon-auth.session_token";
 const SIGNED = "abc123.signature%2Bvalue";
 const USER = { id: "11111111-1111-4111-8111-111111111111", email: "a@b.test", emailVerified: true, name: "Ann" };
