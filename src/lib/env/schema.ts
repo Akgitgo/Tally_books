@@ -227,6 +227,11 @@ export function parseServerEnv(source: EnvSource): ServerEnv {
     const value = source[key];
     raw[key] = value === undefined || value.trim() === "" ? undefined : value;
   }
+  // A platform integration (the Neon integration on Vercel) can own `DATABASE_URL` and put its OWNER-role value back at every
+  // deploy, which this schema then rightly refuses. `APP_DATABASE_URL`, when set, is the runtime URL and takes precedence;
+  // it is validated exactly like `DATABASE_URL` and reported under that name.
+  const override = source.APP_DATABASE_URL;
+  if (override !== undefined && override.trim() !== "") raw.DATABASE_URL = override;
 
   const issues: EnvIssue[] = [];
   const parsed = serverSchema.safeParse(raw);
